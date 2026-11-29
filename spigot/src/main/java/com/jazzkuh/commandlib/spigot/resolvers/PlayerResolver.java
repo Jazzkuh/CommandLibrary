@@ -17,6 +17,6 @@ public final class PlayerResolver implements ContextResolver<Player>, Completion
 
     @Override
     public Player resolve(String args) {
-        return Bukkit.getPlayer(args);
+        return Bukkit.getPlayerExact(args);
     }
 }
