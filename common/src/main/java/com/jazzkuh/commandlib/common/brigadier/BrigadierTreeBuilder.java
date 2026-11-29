@@ -150,7 +150,9 @@ public final class BrigadierTreeBuilder<S> {
             // Suggestions aren't scheduled like commands, so a resolver can trip over state another thread is changing.
             try {
                 for (String option : AnnotationCommandExecutor.completions(parameter, this.platform.unwrap(context.getSource()), remaining)) {
-                    if (option.regionMatches(true, 0, remaining, 0, remaining.length())) builder.suggest(option);
+                    String suggestion = isGreedy(parameter) ? option : StringArgumentType.escapeIfRequired(option);
+                    if (option.regionMatches(true, 0, remaining, 0, remaining.length())
+                            || suggestion.regionMatches(true, 0, remaining, 0, remaining.length())) builder.suggest(suggestion);
                 }
             } catch (RuntimeException exception) {
                 LOGGER.warning("Completion for argument '" + parameter.getName() + "' failed: " + exception);
@@ -209,7 +211,7 @@ public final class BrigadierTreeBuilder<S> {
     private static ArgumentType<?> argumentType(Parameter parameter) {
         Supplier<ArgumentType<?>> nativeType = NATIVE.get(parameter.getType());
         if (nativeType != null) return nativeType.get();
-        return isGreedy(parameter) ? StringArgumentType.greedyString() : StringArgumentType.word();
+        return isGreedy(parameter) ? StringArgumentType.greedyString() : StringArgumentType.string();
     }
 
     private static boolean isGreedy(Parameter parameter) {
