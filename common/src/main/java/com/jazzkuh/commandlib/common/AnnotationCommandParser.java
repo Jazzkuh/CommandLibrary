@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.annotations.*;
 
 import java.lang.annotation.Annotation;
@@ -21,13 +23,13 @@ public class AnnotationCommandParser {
         List<String> lines = new ArrayList<>();
         for (AnnotationSubCommand mainCommand : mainCommands) {
             if (mainCommand.getPermission() == null || hasPermission.test(mainCommand.getPermission())) {
-                lines.add("/" + commandName + mainCommand.getUsage() + " - " + mainCommand.getDescription());
+                lines.add(CommandMessages.get(CommandMessage.USAGE_LINE, "/" + commandName + mainCommand.getUsage(), mainCommand.getDescription()));
             }
         }
 
         for (AnnotationSubCommand subCommand : subCommands) {
             if (subCommand.getPermission() == null || hasPermission.test(subCommand.getPermission())) {
-                lines.add("/" + commandName + " " + subCommand.getName() + subCommand.getUsage() + " - " + subCommand.getDescription());
+                lines.add(CommandMessages.get(CommandMessage.USAGE_LINE, "/" + commandName + " " + subCommand.getName() + subCommand.getUsage(), subCommand.getDescription()));
             }
         }
         return lines;
@@ -72,7 +74,7 @@ public class AnnotationCommandParser {
         List<String> aliases = new ArrayList<>();
         List<String> hiddenAliases = new ArrayList<>();
         String permission = null;
-        String description = "No description provided";
+        String description = CommandMessages.get(CommandMessage.DEFAULT_DESCRIPTION);
         String usage = "";
 
         if (method.isAnnotationPresent(Main.class)) name = baseCommand.getCommandName();

@@ -1,6 +1,9 @@
 package com.jazzkuh.commandlib.minestom;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.*;
+import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
@@ -10,8 +13,6 @@ import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
 import com.jazzkuh.commandlib.minestom.terminal.LoggingConsoleSender;
 import com.jazzkuh.commandlib.minestom.utils.permission.Permissable;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import net.minestom.server.command.CommandManager;
 import net.minestom.server.command.CommandSender;
@@ -146,10 +147,10 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         }
 
         try {
-            if (!permitted(sender, sub)) throw new PermissionException("You do not have permission to use this command.");
+            if (!permitted(sender, sub)) throw new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
 
             Parameter[] parameters = sub.getMethod().getParameters();
-            if (!parameters[0].getType().isInstance(sender)) throw new PermissionException("You are not allowed to execute this command.");
+            if (!parameters[0].getType().isInstance(sender)) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
 
             Object[] resolved = new Object[parameters.length];
             resolved[0] = sender;
@@ -160,7 +161,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
             if (message == null) this.formatUsage(sender);
-            else sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, message));
+            else sender.sendMessage(FormattingProvider.orDefault(MinestomCommandLoader.getFormattingProvider()).formatError(commandException, message));
         }
     }
 
@@ -255,19 +256,6 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     public void formatUsage(CommandSender sender) {
         Permissable permissable = permissable(sender);
         List<String> usageMessages = AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, permissable::hasPermission);
-        if (usageMessages.isEmpty()) {
-            sender.sendMessage(Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B")));
-            return;
-        }
-
-        if (usageMessages.size() == 1) {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax is: ", TextColor.fromHexString("#FBFB00")));
-            sender.sendMessage(Component.text(usageMessages.get(0), TextColor.fromHexString("#FBFB00")));
-        } else {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax's are:", TextColor.fromHexString("#FBFB00")));
-            for (String usage : usageMessages) {
-                sender.sendMessage(Component.text(usage, TextColor.fromHexString("#FBFB00")));
-            }
-        }
+        FormattingProvider.usage(MinestomCommandLoader.getFormattingProvider(), usageMessages).forEach(sender::sendMessage);
     }
 }

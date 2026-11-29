@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.jda.framework;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.annotations.*;
 import com.jazzkuh.commandlib.jda.annotations.DiscordPermission;
@@ -17,7 +19,7 @@ public class JDACommandParser {
         String name = null;
         List<String> aliases = new ArrayList<>();
         Permission permission = null;
-        String description = "No description provided";
+        String description = CommandMessages.get(CommandMessage.DEFAULT_DESCRIPTION);
         String usage = "";
         List<CommandParameter> commandParameters = new ArrayList<>();
 

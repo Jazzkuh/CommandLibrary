@@ -1,6 +1,7 @@
 package com.jazzkuh.commandlib.velocity;
 
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
+import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.annotations.Main;
@@ -13,8 +14,6 @@ import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextColor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +35,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
         @Override
         public void sendError(CommandSource source, CommandException exception, String message) {
-            source.sendMessage(VelocityCommandLoader.getFormattingProvider().formatError(exception, message));
+            source.sendMessage(FormattingProvider.orDefault(VelocityCommandLoader.getFormattingProvider()).formatError(exception, message));
         }
 
         @Override
@@ -88,19 +87,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     private static void sendUsage(CommandSource sender, List<String> usageMessages) {
-        if (usageMessages.isEmpty()) {
-            sender.sendMessage(Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B")));
-            return;
-        }
-
-        if (usageMessages.size() == 1) {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax is: ", TextColor.fromHexString("#FBFB00")));
-            sender.sendMessage(Component.text(usageMessages.get(0), TextColor.fromHexString("#FBFB00")));
-        } else {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax's are:", TextColor.fromHexString("#FBFB00")));
-            for (String usage : usageMessages) {
-                sender.sendMessage(Component.text(usage, TextColor.fromHexString("#FBFB00")));
-            }
-        }
+        FormattingProvider.usage(VelocityCommandLoader.getFormattingProvider(), usageMessages).forEach(sender::sendMessage);
     }
 }

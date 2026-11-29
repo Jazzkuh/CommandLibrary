@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
@@ -23,7 +25,7 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
 
         long required = Arrays.stream(parameters).filter(parameter -> !parameter.isAnnotationPresent(Optional.class)).count();
         if (args.length < required - offset) throw new ArgumentException();
-        if (!parameters[0].getType().isInstance(sender.getSender())) throw new PermissionException("You are not allowed to execute this command.");
+        if (!parameters[0].getType().isInstance(sender.getSender())) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
 
         Object[] resolvedParameters = new Object[parameters.length];
         resolvedParameters[0] = sender.getSender();
@@ -69,7 +71,7 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
         ContextResolver<?> contextResolver = Resolvers.context(type);
         if (contextResolver != null) {
             Object resolved = contextResolver.resolve(raw);
-            if (resolved == null) throw new ParameterException("Cannot resolver parameter " + raw + " for type " + type.getSimpleName());
+            if (resolved == null) throw new ParameterException(CommandMessages.invalidArgument(type, raw));
             return resolved;
         }
 
@@ -77,7 +79,7 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
         try {
             return Enum.valueOf((Class<? extends Enum>) type, raw.toUpperCase());
         } catch (IllegalArgumentException exception) {
-            throw new ParameterException("Cannot resolver parameter " + raw + " for type " + type.getSimpleName());
+            throw new ParameterException(CommandMessages.invalidArgument(type, raw));
         }
     }
 

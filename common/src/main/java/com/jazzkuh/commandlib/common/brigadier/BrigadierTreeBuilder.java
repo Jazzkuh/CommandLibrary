@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.common.brigadier;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.AnnotationCommandExecutor;
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
@@ -107,14 +109,14 @@ public final class BrigadierTreeBuilder<S> {
         Command<S> body = context -> {
             S source = context.getSource();
             try {
-                if (!this.permitted(source, sub)) throw new PermissionException("You do not have permission to use this command.");
+                if (!this.permitted(source, sub)) throw new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
 
                 Parameter[] parameters = sub.getMethod().getParameters();
                 Object sender = this.platform.unwrap(source);
                 // Lets methods take the platform source itself (e.g. CommandSourceStack) as well as the unwrapped player.
                 if (!parameters[0].getType().isInstance(sender) && parameters[0].getType().isInstance(source)) sender = source;
                 // Checked here rather than in requires(), so the console gets a message instead of "Unknown command".
-                if (!parameters[0].getType().isInstance(sender)) throw new PermissionException("You are not allowed to execute this command.");
+                if (!parameters[0].getType().isInstance(sender)) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
 
                 Object[] resolved = new Object[parameters.length];
                 resolved[0] = sender;

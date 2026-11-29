@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.spigot;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 import com.jazzkuh.commandlib.spigot.resolvers.GameModeResolver;
@@ -22,6 +24,7 @@ public class SpigotCommandLoader {
 
     public static void loadResolvers() {
         Resolvers.register(Player.class, new PlayerResolver());
+        CommandMessages.setArgumentMessage(Player.class, CommandMessage.PLAYER_NOT_FOUND);
         Resolvers.register(GameMode.class, new GameModeResolver());
         Resolvers.register(World.class, new WorldResolver());
     }

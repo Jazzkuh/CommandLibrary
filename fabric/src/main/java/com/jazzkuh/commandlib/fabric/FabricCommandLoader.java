@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.fabric;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 import com.jazzkuh.commandlib.fabric.resolvers.ServerPlayerResolver;
@@ -31,5 +33,6 @@ public class FabricCommandLoader {
 
     public static void loadResolvers() {
         Resolvers.register(ServerPlayer.class, new ServerPlayerResolver());
+        CommandMessages.setArgumentMessage(ServerPlayer.class, CommandMessage.PLAYER_NOT_FOUND);
     }
 }

@@ -1,6 +1,7 @@
 package com.jazzkuh.commandlib.paper;
 
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
+import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.annotations.Main;
@@ -14,8 +15,6 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -42,7 +41,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
             @Override
             public void sendError(CommandSourceStack source, CommandException exception, String message) {
-                source.getSender().sendMessage(PaperCommandLoader.getFormattingProvider().formatError(exception, message));
+                source.getSender().sendMessage(FormattingProvider.orDefault(PaperCommandLoader.getFormattingProvider()).formatError(exception, message));
             }
 
             @Override
@@ -60,7 +59,8 @@ public class AnnotationCommand implements AnnotationCommandImpl {
                     try {
                         command.run(context);
                     } catch (CommandSyntaxException exception) {
-                        sender.sendMessage(Component.text(exception.getMessage(), TextColor.fromHexString("#FF6B6B")));
+                        sender.sendMessage(FormattingProvider.orDefault(PaperCommandLoader.getFormattingProvider())
+                                .formatError(new CommandException(exception.getMessage()), exception.getMessage()));
                     }
                 });
                 return Command.SINGLE_SUCCESS;
@@ -136,19 +136,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     private static void sendUsage(CommandSender sender, List<String> usageMessages) {
-        if (usageMessages.isEmpty()) {
-            sender.sendMessage(Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B")));
-            return;
-        }
-
-        if (usageMessages.size() == 1) {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax is: ", TextColor.fromHexString("#FBFB00")));
-            sender.sendMessage(Component.text(usageMessages.get(0), TextColor.fromHexString("#FBFB00")));
-        } else {
-            sender.sendMessage(Component.text("Invalid command syntax. Correct command syntax's are:", TextColor.fromHexString("#FBFB00")));
-            for (String usage : usageMessages) {
-                sender.sendMessage(Component.text(usage, TextColor.fromHexString("#FBFB00")));
-            }
-        }
+        FormattingProvider.usage(PaperCommandLoader.getFormattingProvider(), usageMessages).forEach(sender::sendMessage);
     }
 }

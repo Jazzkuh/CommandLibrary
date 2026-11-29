@@ -1,6 +1,9 @@
 package com.jazzkuh.commandlib.spigot;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.*;
+import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Subcommand;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
@@ -111,8 +114,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
     private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args) {
         if (subCommand.getPermission() != null && !sender.hasPermission(subCommand.getPermission())) {
-            PermissionException permissionException = new PermissionException("You do not have permission to use this command.");
-            send(sender, SpigotCommandLoader.getFormattingProvider().formatError(permissionException, permissionException.getMessage()));
+            PermissionException permissionException = new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
+            send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(permissionException, permissionException.getMessage()));
             return;
         }
 
@@ -124,7 +127,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
             if (message == null) this.formatUsage(sender);
-            else send(sender, SpigotCommandLoader.getFormattingProvider().formatError(commandException, message));
+            else send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(commandException, message));
         }
     }
 
@@ -204,7 +207,10 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
             if (allMainCommandsHavePermissions) {
                 this.setPermission(this.mainCommands.get(0).getPermission());
-                this.setPermissionMessage(LEGACY.serialize(Component.text("You do not have permission to use this command.", TextColor.fromHexString("#FB465C"))));
+                String message = CommandMessages.get(CommandMessage.NO_PERMISSION);
+                FormattingProvider provider = SpigotCommandLoader.getFormattingProvider();
+                this.setPermissionMessage(LEGACY.serialize(provider == null ? Component.text(message, TextColor.fromHexString("#FB465C"))
+                        : provider.formatError(new PermissionException(message), message)));
             }
 
             Field bukkitCommandMap = Bukkit.getServer().getClass().getDeclaredField("commandMap");
@@ -235,20 +241,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
     protected void formatUsage(CommandSender sender) {
         List<String> usageMessages = AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, sender::hasPermission);
-        if (usageMessages.isEmpty()) {
-            send(sender, Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B")));
-            return;
-        }
-
-        if (usageMessages.size() == 1) {
-            send(sender, Component.text("Invalid command syntax. Correct command syntax is: ", TextColor.fromHexString("#FBFB00")));
-            send(sender, Component.text(usageMessages.get(0), TextColor.fromHexString("#FBFB00")));
-        } else {
-            send(sender, Component.text("Invalid command syntax. Correct command syntax's are:", TextColor.fromHexString("#FBFB00")));
-            for (String usage : usageMessages) {
-                send(sender, Component.text(usage, TextColor.fromHexString("#FBFB00")));
-            }
-        }
+        FormattingProvider.usage(SpigotCommandLoader.getFormattingProvider(), usageMessages).forEach(component -> send(sender, component));
     }
 
     // ponytail: legacy strings drop click/hover events; Spigot has no Component API and adventure-platform-bukkit is 4.x only.

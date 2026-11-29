@@ -1,6 +1,7 @@
 package com.jazzkuh.commandlib.neoforge;
 
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
+import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.annotations.Main;
@@ -11,7 +12,6 @@ import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.serialization.JsonOps;
-import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -44,7 +44,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
         @Override
         public void sendError(CommandSourceStack source, CommandException exception, String message) {
-            source.sendFailure(toMinecraft(source, NeoForgeCommandLoader.getFormattingProvider().formatError(exception, message)));
+            source.sendFailure(toMinecraft(source, FormattingProvider.orDefault(NeoForgeCommandLoader.getFormattingProvider()).formatError(exception, message)));
         }
 
         @Override
@@ -119,15 +119,8 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     private static void sendUsage(CommandSourceStack source, List<String> usageMessages) {
-        if (usageMessages.isEmpty()) {
-            source.sendFailure(toMinecraft(source, net.kyori.adventure.text.Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B"))));
-            return;
-        }
-
-        String header = usageMessages.size() == 1 ? "Invalid command syntax. Correct command syntax is: " : "Invalid command syntax. Correct command syntax's are:";
-        source.sendSystemMessage(toMinecraft(source, net.kyori.adventure.text.Component.text(header, TextColor.fromHexString("#FBFB00"))));
-        for (String usage : usageMessages) {
-            source.sendSystemMessage(toMinecraft(source, net.kyori.adventure.text.Component.text(usage, TextColor.fromHexString("#FBFB00"))));
-        }
+        List<net.kyori.adventure.text.Component> components = FormattingProvider.usage(NeoForgeCommandLoader.getFormattingProvider(), usageMessages);
+        if (usageMessages.isEmpty()) source.sendFailure(toMinecraft(source, components.get(0)));
+        else components.forEach(component -> source.sendSystemMessage(toMinecraft(source, component)));
     }
 }
