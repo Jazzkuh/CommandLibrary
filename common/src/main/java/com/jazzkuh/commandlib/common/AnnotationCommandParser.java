@@ -28,11 +28,26 @@ public class AnnotationCommandParser {
         }
 
         for (AnnotationSubCommand subCommand : subCommands) {
-            if (subCommand.getPermission() == null || hasPermission.test(subCommand.getPermission())) {
+            if (permitted(subCommand, mainCommands, hasPermission)) {
                 lines.add(CommandMessages.get(CommandMessage.USAGE_LINE, "/" + commandName + " " + subCommand.getName() + subCommand.getUsage(), subCommand.getDescription()));
             }
         }
         return lines;
+    }
+
+    public static boolean permitted(AnnotationSubCommand command, List<AnnotationSubCommand> mainCommands, Predicate<String> hasPermission) {
+        if (command.getPermission() != null) return hasPermission.test(command.getPermission());
+        if (command.getMethod().isAnnotationPresent(Main.class)) return true;
+        return anyMainPermitted(mainCommands, hasPermission);
+    }
+
+    public static boolean anyMainPermitted(List<AnnotationSubCommand> mainCommands, Predicate<String> hasPermission) {
+        return mainCommands.isEmpty() || mainCommands.stream().anyMatch(main -> main.getPermission() == null || hasPermission.test(main.getPermission()));
+    }
+
+    public static boolean anyPermitted(List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands, Predicate<String> hasPermission) {
+        return anyMainPermitted(mainCommands, hasPermission)
+                || subCommands.stream().anyMatch(sub -> sub.getPermission() != null && hasPermission.test(sub.getPermission()));
     }
 
     public static List<String> rootAliases(List<AnnotationSubCommand> mainCommands) {

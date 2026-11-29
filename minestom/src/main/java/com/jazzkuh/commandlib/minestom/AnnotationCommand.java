@@ -94,15 +94,14 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         AnnotationSubCommand bareMain = this.mainCommands.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
         setDefaultExecutor((sender, context) -> {
             // Called for the bare command and for input that matches no syntax.
-            if (bareMain != null && !context.getInput().trim().contains(" ")) this.execute(sender, context, bareMain, new Argument<?>[1]);
+            boolean bare = bareMain != null && !context.getInput().trim().contains(" ");
+            if (bare && (this.permitted(sender, bareMain) || !this.anyPermitted(sender))) this.execute(sender, context, bareMain, new Argument<?>[1]);
             else this.formatUsage(sender);
         });
 
         boolean allMainCommandsHavePermissions = !this.mainCommands.isEmpty() &&
                 this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null);
-        if (allMainCommandsHavePermissions) {
-            setCondition((sender, input) -> this.mainCommands.stream().anyMatch(cmd -> permissable(sender).hasPermission(cmd.getPermission())));
-        }
+        if (allMainCommandsHavePermissions) setCondition((sender, input) -> this.anyPermitted(sender));
     }
 
     /**
@@ -173,8 +172,12 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return AnnotationCommandExecutor.resolveSingle(type, (String) value);
     }
 
-    private static boolean permitted(CommandSender sender, AnnotationSubCommand sub) {
-        return sub.getPermission() == null || permissable(sender).hasPermission(sub.getPermission());
+    private boolean permitted(CommandSender sender, AnnotationSubCommand sub) {
+        return AnnotationCommandParser.permitted(sub, this.mainCommands, permissable(sender)::hasPermission);
+    }
+
+    private boolean anyPermitted(CommandSender sender) {
+        return AnnotationCommandParser.anyPermitted(this.mainCommands, this.subCommands, permissable(sender)::hasPermission);
     }
 
     private static Permissable permissable(CommandSender sender) {

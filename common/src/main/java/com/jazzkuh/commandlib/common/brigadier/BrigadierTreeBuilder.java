@@ -7,6 +7,7 @@ import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
+import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
@@ -28,6 +29,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
@@ -46,12 +48,14 @@ public final class BrigadierTreeBuilder<S> {
             boolean.class, BoolArgumentType::bool, Boolean.class, BoolArgumentType::bool);
 
     private final BrigadierPlatform<S> platform;
+    private List<AnnotationSubCommand> mains = List.of();
 
     public BrigadierTreeBuilder(BrigadierPlatform<S> platform) {
         this.platform = platform;
     }
 
     public LiteralCommandNode<S> build(AnnotationCommandImpl command, List<AnnotationSubCommand> mains, List<AnnotationSubCommand> subs) {
+        this.mains = mains;
         Command<S> usage = context -> this.usage(context.getSource(), command, mains, subs);
 
         // Native-typed overloads first: Brigadier takes the first sibling that parses, and word() parses anything.
@@ -61,8 +65,8 @@ public final class BrigadierTreeBuilder<S> {
         AnnotationSubCommand bareMain = sortedMains.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
 
         LiteralCommandNode<S> root = LiteralArgumentBuilder.<S>literal(command.getCommandName())
-                .requires(source -> mains.isEmpty() || mains.stream().anyMatch(main -> this.permitted(source, main)))
-                .executes(bareMain != null ? this.run(command, bareMain, new String[0], 0, usage) : usage)
+                .requires(source -> AnnotationCommandParser.anyPermitted(mains, subs, this.has(source)))
+                .executes(bareMain != null ? this.bare(this.run(command, bareMain, new String[0], 0, usage), bareMain, usage) : usage)
                 .build();
         sortedMains.forEach(main -> this.arguments(root, command, main, usage));
 
@@ -98,6 +102,7 @@ public final class BrigadierTreeBuilder<S> {
 
             RequiredArgumentBuilder<S, ?> argument = RequiredArgumentBuilder.argument(names[i], type);
             if (!NATIVE.containsKey(parameter.getType())) argument.suggests(this.suggestions(parameter));
+            if (i == 1 && sub.getMethod().isAnnotationPresent(Main.class)) argument.requires(source -> AnnotationCommandParser.anyMainPermitted(this.mains, this.has(source)));
 
             boolean runnable = i >= lastRequired;
             node = child(node, argument, runnable ? this.run(command, sub, names, i, usage) : usage, !runnable);
@@ -170,7 +175,15 @@ public final class BrigadierTreeBuilder<S> {
     }
 
     private boolean permitted(S source, AnnotationSubCommand sub) {
-        return sub.getPermission() == null || this.platform.hasPermission(source, sub.getPermission());
+        return AnnotationCommandParser.permitted(sub, this.mains, this.has(source));
+    }
+
+    private Predicate<String> has(S source) {
+        return permission -> this.platform.hasPermission(source, permission);
+    }
+
+    private Command<S> bare(Command<S> run, AnnotationSubCommand bareMain, Command<S> usage) {
+        return context -> this.permitted(context.getSource(), bareMain) ? run.run(context) : usage.run(context);
     }
 
     /**

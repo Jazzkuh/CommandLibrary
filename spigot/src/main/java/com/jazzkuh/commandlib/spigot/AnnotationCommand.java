@@ -74,7 +74,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             }
 
             if (this.mainCommands.size() == 1) {
-                this.executeCommand(this.mainCommands.get(0), sender, args);
+                if (this.showsUsageInstead(sender)) this.formatUsage(sender);
+                else this.executeCommand(this.mainCommands.get(0), sender, args);
                 return true;
             }
 
@@ -112,8 +113,13 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return true;
     }
 
+    private boolean showsUsageInstead(CommandSender sender) {
+        return !AnnotationCommandParser.permitted(this.mainCommands.get(0), this.mainCommands, sender::hasPermission)
+                && AnnotationCommandParser.anyPermitted(this.mainCommands, this.subCommands, sender::hasPermission);
+    }
+
     private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args) {
-        if (subCommand.getPermission() != null && !sender.hasPermission(subCommand.getPermission())) {
+        if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, sender::hasPermission)) {
             PermissionException permissionException = new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
             send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(permissionException, permissionException.getMessage()));
             return;
@@ -149,7 +155,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         String partial = args[index];
 
         for (AnnotationSubCommand subCommand : this.subCommands) {
-            if (subCommand.getPermission() != null && !sender.hasPermission(subCommand.getPermission())) continue;
+            if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, sender::hasPermission)) continue;
             for (String label : subCommand.labels()) {
                 String[] name = AnnotationCommandParser.tokens(label);
 
@@ -203,7 +209,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             this.setAliases(registeredAliases);
 
             boolean allMainCommandsHavePermissions = !this.mainCommands.isEmpty() &&
-                    this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null);
+                    this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null)
+                    && this.subCommands.stream().allMatch(cmd -> cmd.getPermission() == null);
 
             if (allMainCommandsHavePermissions) {
                 this.setPermission(this.mainCommands.get(0).getPermission());
