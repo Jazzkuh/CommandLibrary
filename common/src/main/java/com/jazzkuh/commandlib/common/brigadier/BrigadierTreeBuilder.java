@@ -9,6 +9,7 @@ import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
+import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
@@ -224,9 +225,29 @@ public final class BrigadierTreeBuilder<S> {
     }
 
     private static ArgumentType<?> argumentType(Parameter parameter) {
+        Range range = parameter.getAnnotation(Range.class);
+        if (range != null) {
+            ArgumentType<?> ranged = ranged(parameter.getType(), range.min(), range.max());
+            if (ranged != null) return ranged;
+        }
+
         Supplier<ArgumentType<?>> nativeType = NATIVE.get(parameter.getType());
         if (nativeType != null) return nativeType.get();
         return isGreedy(parameter) ? StringArgumentType.greedyString() : StringArgumentType.string();
+    }
+
+    private static ArgumentType<?> ranged(Class<?> type, double min, double max) {
+        if (type == int.class || type == Integer.class) {
+            return IntegerArgumentType.integer((int) Math.max(Integer.MIN_VALUE, Math.ceil(min)), (int) Math.min(Integer.MAX_VALUE, Math.floor(max)));
+        }
+        if (type == long.class || type == Long.class) {
+            return LongArgumentType.longArg((long) Math.max(Long.MIN_VALUE, Math.ceil(min)), (long) Math.min(Long.MAX_VALUE, Math.floor(max)));
+        }
+        if (type == double.class || type == Double.class) return DoubleArgumentType.doubleArg(min, max);
+        if (type == float.class || type == Float.class) {
+            return FloatArgumentType.floatArg((float) Math.max(-Float.MAX_VALUE, min), (float) Math.min(Float.MAX_VALUE, max));
+        }
+        return null;
     }
 
     private static boolean isGreedy(Parameter parameter) {

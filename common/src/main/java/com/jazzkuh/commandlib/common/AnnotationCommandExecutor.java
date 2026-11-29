@@ -6,6 +6,7 @@ import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
+import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.exception.*;
 import com.jazzkuh.commandlib.common.resolvers.CompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.ContextResolver;
@@ -44,8 +45,22 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
             }
 
             resolvedParameters[i] = resolveSingle(paramClass, args[argumentIndex]);
+            checkRange(parameter, resolvedParameters[i]);
         }
         return resolvedParameters;
+    }
+
+    public static void checkRange(Parameter parameter, Object value) throws ParameterException {
+        Range range = parameter.getAnnotation(Range.class);
+        if (range == null || !(value instanceof Number number)) return;
+
+        double amount = number.doubleValue();
+        if (amount < range.min()) throw new ParameterException(CommandMessages.get(CommandMessage.NUMBER_TOO_SMALL, value, bound(range.min())));
+        if (amount > range.max()) throw new ParameterException(CommandMessages.get(CommandMessage.NUMBER_TOO_BIG, value, bound(range.max())));
+    }
+
+    private static String bound(double bound) {
+        return bound == Math.rint(bound) && Math.abs(bound) < 1e15 ? String.valueOf((long) bound) : String.valueOf(bound);
     }
 
     public void invoke(Object[] resolvedParameters) throws CommandException {

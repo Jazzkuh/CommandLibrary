@@ -14,6 +14,8 @@ public enum CommandMessage {
     USAGE_LINE("{0} - {1}"),
     USAGE_EMPTY("No available command syntaxes."),
     DEFAULT_DESCRIPTION("No description provided"),
+    NUMBER_TOO_SMALL("{0} must not be less than {1}"),
+    NUMBER_TOO_BIG("{0} must not be more than {1}"),
     DISCORD_INVALID_USAGE("Invalid usage."),
     DISCORD_NOT_ENOUGH_ARGUMENTS("Not enough arguments."),
     DISCORD_NO_PERMISSION("You do not have permission to execute this command.");

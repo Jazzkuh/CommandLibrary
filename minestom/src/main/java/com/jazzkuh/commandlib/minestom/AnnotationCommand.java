@@ -7,6 +7,7 @@ import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
+import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.annotations.Subcommand;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
@@ -23,6 +24,10 @@ import net.minestom.server.command.builder.CommandSyntax;
 import net.minestom.server.command.builder.condition.CommandCondition;
 import net.minestom.server.command.builder.arguments.Argument;
 import net.minestom.server.command.builder.arguments.ArgumentType;
+import net.minestom.server.command.builder.arguments.number.ArgumentDouble;
+import net.minestom.server.command.builder.arguments.number.ArgumentFloat;
+import net.minestom.server.command.builder.arguments.number.ArgumentInteger;
+import net.minestom.server.command.builder.arguments.number.ArgumentLong;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.entity.Player;
 
@@ -125,9 +130,36 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         }
     }
 
+    private static Argument<?> ranged(Argument<?> argument, Range range) {
+        if (range == null) return argument;
+        double min = range.min();
+        double max = range.max();
+        switch (argument) {
+            case ArgumentInteger integer -> {
+                if (min > Integer.MIN_VALUE) integer.min((int) Math.ceil(min));
+                if (max < Integer.MAX_VALUE) integer.max((int) Math.floor(max));
+            }
+            case ArgumentLong number -> {
+                if (min > Long.MIN_VALUE) number.min((long) Math.ceil(min));
+                if (max < Long.MAX_VALUE) number.max((long) Math.floor(max));
+            }
+            case ArgumentDouble number -> {
+                if (min > -Double.MAX_VALUE) number.min(min);
+                if (max < Double.MAX_VALUE) number.max(max);
+            }
+            case ArgumentFloat number -> {
+                if (min > -Float.MAX_VALUE) number.min((float) min);
+                if (max < Float.MAX_VALUE) number.max((float) max);
+            }
+            default -> {
+            }
+        }
+        return argument;
+    }
+
     private Argument<?> argument(Parameter parameter) {
         Function<String, Argument<?>> nativeType = NATIVE.get(parameter.getType());
-        if (nativeType != null) return nativeType.apply(parameter.getName());
+        if (nativeType != null) return ranged(nativeType.apply(parameter.getName()), parameter.getAnnotation(Range.class));
         if (isGreedy(parameter)) return ArgumentType.StringArray(parameter.getName());
 
         return ArgumentType.Word(parameter.getName()).setSuggestionCallback((sender, context, suggestion) -> {
