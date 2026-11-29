@@ -20,9 +20,6 @@ public class FabricCommandLoader {
     @Setter
     private static boolean debug = true;
 
-    /**
-     * Set once the server starts; resolvers only get a String, so they look players up through this.
-     */
     @Getter
     private static MinecraftServer server;
 

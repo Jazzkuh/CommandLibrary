@@ -251,7 +251,6 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         FormattingProvider.usage(SpigotCommandLoader.getFormattingProvider(), usageMessages).forEach(component -> send(sender, component));
     }
 
-    // ponytail: legacy strings drop click/hover events; Spigot has no Component API and adventure-platform-bukkit is 4.x only.
     protected static void send(CommandSender sender, Component component) {
         sender.sendMessage(LEGACY.serialize(component));
     }

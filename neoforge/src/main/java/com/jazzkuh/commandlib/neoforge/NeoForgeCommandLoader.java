@@ -33,13 +33,9 @@ public class NeoForgeCommandLoader {
     @Setter
     private static boolean debug = true;
 
-    /**
-     * Set once the server starts; resolvers only get a String, so they look players up through this.
-     */
     @Getter
     private static MinecraftServer server;
 
-    // NeoForge's PermissionAPI only knows nodes declared in PermissionGatherEvent.Nodes, which fires at server start.
     private static final Map<String, PermissionNode<Boolean>> PERMISSION_NODES = new ConcurrentHashMap<>();
 
     static {
@@ -53,9 +49,6 @@ public class NeoForgeCommandLoader {
         CommandMessages.setArgumentMessage(ServerPlayer.class, CommandMessage.PLAYER_NOT_FOUND);
     }
 
-    /**
-     * Declares a permission string (e.g. "myplugin.admin") as a NeoForge permission node, defaulting to op level 2.
-     */
     static void declarePermission(String permission) {
         int dot = permission.indexOf('.');
         String namespace = dot < 0 ? "" : permission.substring(0, dot);

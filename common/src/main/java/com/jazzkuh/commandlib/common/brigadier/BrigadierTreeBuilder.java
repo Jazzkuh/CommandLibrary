@@ -35,10 +35,6 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
-/**
- * Turns an annotated command into a Brigadier tree. Numbers and booleans use native Brigadier types,
- * everything else is a {@code word()} (or greedy string) parsed by the existing {@link Resolvers}.
- */
 public final class BrigadierTreeBuilder<S> {
     private static final Logger LOGGER = Logger.getLogger("CommandLibrary");
     private static final Map<Class<?>, Supplier<ArgumentType<?>>> NATIVE = Map.of(
@@ -59,7 +55,6 @@ public final class BrigadierTreeBuilder<S> {
         this.mains = mains;
         Command<S> usage = context -> this.usage(context.getSource(), command, mains, subs);
 
-        // Native-typed overloads first: Brigadier takes the first sibling that parses, and word() parses anything.
         List<AnnotationSubCommand> sortedMains = mains.stream()
                 .sorted(Comparator.comparing(main -> !firstArgumentNative(main)))
                 .toList();
@@ -75,7 +70,6 @@ public final class BrigadierTreeBuilder<S> {
         sortedMains.forEach(main -> this.arguments(root, command, main, usage));
 
         for (AnnotationSubCommand sub : subs) {
-            // Aliases get a copy of the subtree; a redirect would lose executes/suggestions on leaf nodes.
             labels(sub).forEach(label -> {
                 String[] tokens = tokens(label);
                 CommandNode<S> node = root;
@@ -122,9 +116,7 @@ public final class BrigadierTreeBuilder<S> {
 
                 Parameter[] parameters = sub.getMethod().getParameters();
                 Object sender = this.platform.unwrap(source);
-                // Lets methods take the platform source itself (e.g. CommandSourceStack) as well as the unwrapped player.
                 if (!parameters[0].getType().isInstance(sender) && parameters[0].getType().isInstance(source)) sender = source;
-                // Checked here rather than in requires(), so the console gets a message instead of "Unknown command".
                 if (!parameters[0].getType().isInstance(sender)) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
 
                 Object[] resolved = new Object[parameters.length];
@@ -151,14 +143,13 @@ public final class BrigadierTreeBuilder<S> {
 
         String raw = context.getArgument(name, String.class);
         if (type == String.class) return raw;
-        if (type == String[].class) return raw.split(" "); // ponytail: String[] only; typed arrays if anyone needs them
+        if (type == String[].class) return raw.split(" ");
         return AnnotationCommandExecutor.resolveSingle(type, raw);
     }
 
     private SuggestionProvider<S> suggestions(Parameter parameter) {
         return (context, builder) -> {
             String remaining = builder.getRemaining();
-            // Suggestions aren't scheduled like commands, so a resolver can trip over state another thread is changing.
             try {
                 for (String option : AnnotationCommandExecutor.completions(parameter, this.platform.unwrap(context.getSource()), remaining)) {
                     String suggestion = isGreedy(parameter) ? option : StringArgumentType.escapeIfRequired(option);
@@ -190,10 +181,6 @@ public final class BrigadierTreeBuilder<S> {
         return context -> this.permitted(context.getSource(), bareMain) ? run.run(context) : usage.run(context);
     }
 
-    /**
-     * Adds the node to the parent, merging with an existing child of the same name (so "team add" and
-     * "team remove" share one "team" node). A usage fallback never replaces a real executor already there.
-     */
     private static <S> CommandNode<S> child(CommandNode<S> parent, ArgumentBuilder<S, ?> builder, Command<S> command, boolean fallback) {
         CommandNode<S> node = builder.build();
         CommandNode<S> existing = parent.getChild(node.getName());
@@ -203,10 +190,6 @@ public final class BrigadierTreeBuilder<S> {
         return parent.getChild(node.getName());
     }
 
-    /**
-     * Brigadier merges children by name, so overloads with the same parameter name but a different type need
-     * distinct node names. Siblings with the same type can never both be reached, so that gets a warning.
-     */
     private String uniqueName(CommandNode<S> parent, String name, ArgumentType<?> type, AnnotationSubCommand sub) {
         for (CommandNode<S> sibling : parent.getChildren()) {
             if (sibling instanceof ArgumentCommandNode<S, ?> argument && !argument.getName().equals(name) && sameType(argument.getType(), type)) {
@@ -262,9 +245,6 @@ public final class BrigadierTreeBuilder<S> {
         return parameters.length > 1 && NATIVE.containsKey(parameters[1].getType());
     }
 
-    /**
-     * @return index of the last non-@Optional parameter, or 0 when every argument is optional.
-     */
     private static int lastRequired(AnnotationSubCommand sub) {
         Parameter[] parameters = sub.getMethod().getParameters();
         for (int i = parameters.length - 1; i > 0; i--) {

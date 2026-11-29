@@ -98,9 +98,6 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
         }
     }
 
-    /**
-     * Completion options for one parameter: its @Completion resolver, else the resolver for its type, else enum constants.
-     */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static List<String> completions(Parameter parameter, Object sender, String arg) {
         Completion completion = parameter.getAnnotation(Completion.class);

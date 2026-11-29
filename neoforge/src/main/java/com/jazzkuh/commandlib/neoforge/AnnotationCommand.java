@@ -33,7 +33,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     private static final BrigadierPlatform<CommandSourceStack> PLATFORM = new BrigadierPlatform<>() {
         @Override
         public Object unwrap(CommandSourceStack source) {
-            // Methods declare ServerPlayer for player-only commands, or CommandSourceStack for everyone.
             return source.getEntity() instanceof ServerPlayer player ? player : source;
         }
 
@@ -81,10 +80,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         return this.commandName;
     }
 
-    /**
-     * Call from your mod constructor: permission nodes must be declared before the server starts. Throws when a
-     * permission isn't a valid NeoForge node name ("namespace.path").
-     */
     public void register() {
         List<String> allAliases = new ArrayList<>();
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
@@ -101,7 +96,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
             LiteralCommandNode<CommandSourceStack> node = new BrigadierTreeBuilder<>(PLATFORM).build(this, this.mainCommands, this.subCommands);
             dispatcher.getRoot().addChild(node);
             for (String alias : allAliases) {
-                // Executes/requires copied so the bare alias works too; a redirect alone only forwards arguments.
                 dispatcher.register(Commands.literal(alias).requires(node.getRequirement()).executes(node.getCommand()).redirect(node));
             }
 

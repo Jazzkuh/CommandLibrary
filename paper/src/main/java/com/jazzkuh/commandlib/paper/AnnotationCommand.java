@@ -30,7 +30,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         return new BrigadierPlatform<>() {
             @Override
             public Object unwrap(CommandSourceStack source) {
-                // The executor is the target of "/execute as <entity> run ...", the sender otherwise.
                 return source.getExecutor() != null ? source.getExecutor() : source.getSender();
             }
 
@@ -96,10 +95,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         return this.commandName;
     }
 
-    /**
-     * Must be called while the plugin is enabling (onEnable) or from a PluginBootstrap; Paper only accepts
-     * command registrations through the COMMANDS lifecycle event.
-     */
     public void register(JavaPlugin plugin) {
         List<String> visibleAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
         List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
@@ -110,7 +105,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         boolean hides = !hiddenAliases.isEmpty() || !AnnotationCommandParser.hiddenPrefixes(this.subCommands).isEmpty();
         if (hides) HiddenAliasListener.listen(plugin);
 
-        // Fires again on /minecraft:reload; building a fresh tree each time keeps that idempotent.
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this, this.mainCommands, this.subCommands), description, allAliases);
             if (hides) {

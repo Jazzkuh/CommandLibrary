@@ -46,7 +46,6 @@ public class MinestomTerminal {
                     var commandManager = MinecraftServer.getCommandManager();
                     commandManager.execute(commandManager.getConsoleSender(), command);
                 } catch (UserInterruptException e) {
-                    // Handle Ctrl + C
                     System.exit(0);
                     return;
                 } catch (EndOfFileException e) {

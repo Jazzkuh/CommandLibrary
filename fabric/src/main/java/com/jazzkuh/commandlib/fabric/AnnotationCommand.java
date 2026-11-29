@@ -31,13 +31,11 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     private static final BrigadierPlatform<CommandSourceStack> PLATFORM = new BrigadierPlatform<>() {
         @Override
         public Object unwrap(CommandSourceStack source) {
-            // Methods declare ServerPlayer for player-only commands, or CommandSourceStack for everyone.
             return source.getEntity() instanceof ServerPlayer player ? player : source;
         }
 
         @Override
         public boolean hasPermission(CommandSourceStack source, String permission) {
-            // Falls back to op level 2 when no permissions mod (e.g. LuckPerms) is installed.
             return Permissions.check(source, permission, PermissionLevel.GAMEMASTERS);
         }
 
@@ -80,9 +78,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         return this.commandName;
     }
 
-    /**
-     * Call from your mod initializer. The command is (re-)added every time the server builds its dispatcher.
-     */
     public void register() {
         List<String> allAliases = new ArrayList<>();
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
@@ -94,7 +89,6 @@ public class AnnotationCommand implements AnnotationCommandImpl {
             LiteralCommandNode<CommandSourceStack> node = new BrigadierTreeBuilder<>(PLATFORM).build(this, this.mainCommands, this.subCommands);
             dispatcher.getRoot().addChild(node);
             for (String alias : allAliases) {
-                // Executes/requires copied so the bare alias works too; a redirect alone only forwards arguments.
                 dispatcher.register(Commands.literal(alias).requires(node.getRequirement()).executes(node.getCommand()).redirect(node));
             }
 

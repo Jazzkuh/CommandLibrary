@@ -36,10 +36,6 @@ import java.lang.reflect.Parameter;
 import java.util.*;
 import java.util.function.Function;
 
-/**
- * Registers one native Minestom syntax per annotated method (and per optional-argument count), so the client gets
- * a typed command tree with highlighting and validation. Mirrors the mapping of BrigadierTreeBuilder.
- */
 public class AnnotationCommand extends Command implements AnnotationCommandImpl {
     private static final ComponentLogger LOGGER = ComponentLogger.logger("CommandLibrary");
     private static final Map<Class<?>, Function<String, Argument<?>>> NATIVE = Map.of(
@@ -76,14 +72,12 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         if (ambiguity != null) LOGGER.warn(ambiguity);
 
         List<String> allAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
-        // ponytail: the no-arg constructor only learns its name from getClass(), which can't run before super().
         setCommandField("name", this.commandName);
         setCommandField("aliases", allAliases.toArray(new String[0]));
         List<String> names = new ArrayList<>(List.of(this.commandName));
         names.addAll(allAliases);
         setCommandField("names", names.toArray(new String[0]));
 
-        // Literals first so "/cmd reload" beats a @Main(String); native-typed overloads before word ones.
         for (AnnotationSubCommand sub : this.subCommands) {
             for (String label : sub.visibleLabels()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), false);
             for (String label : sub.getHiddenAliases()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), true);
@@ -100,7 +94,6 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
         AnnotationSubCommand bareMain = this.mainCommands.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
         setDefaultExecutor((sender, context) -> {
-            // Called for the bare command and for input that matches no syntax.
             boolean bare = bareMain != null && !context.getInput().trim().contains(" ");
             if (bare && (this.permitted(sender, bareMain) || !this.anyPermitted(sender))) this.execute(sender, context, bareMain, new Argument<?>[1]);
             else this.formatUsage(sender);
@@ -111,9 +104,6 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         if (allMainCommandsHavePermissions) setCondition((sender, input) -> this.anyPermitted(sender));
     }
 
-    /**
-     * One syntax per allowed argument count: all required arguments, then each trailing @Optional one by one.
-     */
     private void addSyntaxes(AnnotationSubCommand sub, List<Argument<?>> prefix, boolean hidden) {
         Parameter[] parameters = sub.getMethod().getParameters();
         Argument<?>[] arguments = new Argument<?>[parameters.length];
@@ -233,9 +223,6 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return parameters.length > 1 && NATIVE.containsKey(parameters[1].getType());
     }
 
-    /**
-     * @return index of the last non-@Optional parameter, or 0 when every argument is optional.
-     */
     private static int lastRequired(AnnotationSubCommand sub) {
         Parameter[] parameters = sub.getMethod().getParameters();
         for (int i = parameters.length - 1; i > 0; i--) {

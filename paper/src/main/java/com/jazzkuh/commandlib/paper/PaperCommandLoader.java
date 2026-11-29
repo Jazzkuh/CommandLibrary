@@ -14,10 +14,6 @@ public class PaperCommandLoader {
     @Setter
     private static boolean debug = true;
 
-    /**
-     * Runs commands from the Bukkit scheduler instead of the thread that received them, a tick later at most.
-     * Needed on multithreaded forks, where they would otherwise run alongside other plugin code without a lock.
-     */
     @Getter
     @Setter
     private static boolean scheduled = false;

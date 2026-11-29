@@ -8,9 +8,6 @@ public final class CommandErrors {
     private CommandErrors() {
     }
 
-    /**
-     * @return the message to show for this exception, or {@code null} when the caller should show usage instead.
-     */
     public static @Nullable String message(CommandException exception) {
         return switch (exception) {
             case ArgumentException ignored -> null;
