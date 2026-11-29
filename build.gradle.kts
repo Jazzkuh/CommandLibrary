@@ -1,6 +1,6 @@
 allprojects {
     group = "com.jazzkuh.commandlib"
-    version = "1.0-SNAPSHOT"
+    version = "2.0-SNAPSHOT"
 }
 
 subprojects {
@@ -15,7 +15,7 @@ subprojects {
 
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
-        if (project.name in listOf("spigot", "common")) {
+        if (project.name in listOf("spigot", "common", "velocity")) {
             options.release.set(21)
         }
         options.compilerArgs.add("-parameters")
@@ -32,6 +32,28 @@ subprojects {
         publications {
             create<MavenPublication>("maven") {
                 from(components["java"])
+            }
+        }
+
+        repositories {
+            maven {
+                name = "deepsite"
+                url = uri(
+                    if (version.toString().endsWith("SNAPSHOT"))
+                        "https://maven.deepsite.gg/snapshots"
+                    else
+                        "https://maven.deepsite.gg/releases"
+                )
+                credentials {
+                    username = System.getenv("DEEPSITE_MAVEN_NAME")
+                        ?: project.findProperty("deepsiteUsername") as String?
+                    password = System.getenv("DEEPSITE_MAVEN_SECRET")
+                        ?: project.findProperty("deepsitePassword") as String?
+                }
+                // Reposilite expects preemptive basic auth
+                authentication {
+                    create<BasicAuthentication>("basic")
+                }
             }
         }
     }

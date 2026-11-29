@@ -2,13 +2,39 @@ package com.jazzkuh.commandlib.common;
 
 import com.jazzkuh.commandlib.common.annotations.*;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Predicate;
 
 public class AnnotationCommandParser {
+    public static List<AnnotationSubCommand> parseAll(AnnotationCommandImpl baseCommand, Class<? extends Annotation> annotation) {
+        return Arrays.stream(baseCommand.getClass().getMethods())
+                .filter(method -> method.isAnnotationPresent(annotation))
+                .map(method -> parse(baseCommand, method))
+                .toList();
+    }
+
+    public static List<String> usageLines(String commandName, List<AnnotationSubCommand> mainCommands,
+                                          List<AnnotationSubCommand> subCommands, Predicate<String> hasPermission) {
+        List<String> lines = new ArrayList<>();
+        for (AnnotationSubCommand mainCommand : mainCommands) {
+            if (mainCommand.getPermission() == null || hasPermission.test(mainCommand.getPermission())) {
+                lines.add("/" + commandName + mainCommand.getUsage() + " - " + mainCommand.getDescription());
+            }
+        }
+
+        for (AnnotationSubCommand subCommand : subCommands) {
+            if (subCommand.getPermission() == null || hasPermission.test(subCommand.getPermission())) {
+                lines.add("/" + commandName + " " + subCommand.getName() + subCommand.getUsage() + " - " + subCommand.getDescription());
+            }
+        }
+        return lines;
+    }
+
     public static AnnotationSubCommand parse(AnnotationCommandImpl baseCommand, Method method) {
         String name = null;
         List<String> aliases = new ArrayList<>();

@@ -1,16 +1,15 @@
 package com.jazzkuh.commandlib.minestom;
 
 import com.jazzkuh.commandlib.common.*;
+import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
 import com.jazzkuh.commandlib.common.annotations.Subcommand;
-import com.jazzkuh.commandlib.common.exception.*;
-import com.jazzkuh.commandlib.common.resolvers.ContextResolver;
-import com.jazzkuh.commandlib.common.resolvers.Resolvers;
+import com.jazzkuh.commandlib.common.exception.CommandErrors;
+import com.jazzkuh.commandlib.common.exception.CommandException;
+import com.jazzkuh.commandlib.common.exception.PermissionException;
 import com.jazzkuh.commandlib.minestom.terminal.LoggingConsoleSender;
-import com.jazzkuh.commandlib.minestom.utils.StringUtils;
 import com.jazzkuh.commandlib.minestom.utils.permission.Permissable;
-import lombok.SneakyThrows;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -19,20 +18,28 @@ import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.ConsoleSender;
 import net.minestom.server.command.builder.Command;
 import net.minestom.server.command.builder.CommandContext;
-import net.minestom.server.command.builder.arguments.ArgumentStringArray;
+import net.minestom.server.command.builder.arguments.Argument;
+import net.minestom.server.command.builder.arguments.ArgumentType;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.entity.Player;
-import org.codehaus.plexus.util.ReflectionUtils;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
+import java.util.function.Function;
 
+/**
+ * Registers one native Minestom syntax per annotated method (and per optional-argument count), so the client gets
+ * a typed command tree with highlighting and validation. Mirrors the mapping of BrigadierTreeBuilder.
+ */
 public class AnnotationCommand extends Command implements AnnotationCommandImpl {
     private static final ComponentLogger LOGGER = ComponentLogger.logger("CommandLibrary");
+    private static final Map<Class<?>, Function<String, Argument<?>>> NATIVE = Map.of(
+            int.class, ArgumentType::Integer, Integer.class, ArgumentType::Integer,
+            long.class, ArgumentType::Long, Long.class, ArgumentType::Long,
+            double.class, ArgumentType::Double, Double.class, ArgumentType::Double,
+            float.class, ArgumentType::Float, Float.class, ArgumentType::Float,
+            boolean.class, ArgumentType::Boolean, Boolean.class, ArgumentType::Boolean);
 
     protected String commandName;
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
@@ -54,80 +61,157 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         this.init();
     }
 
-    @SneakyThrows
     private void init() {
-        Field nameField = ReflectionUtils.getFieldByNameIncludingSuperclasses("name", Command.class);
-        nameField.setAccessible(true);
-        nameField.set(this, this.commandName);
-
-        List<Method> mainCommandMethods = Arrays.stream(this.getClass().getMethods())
-                .filter(method -> method.isAnnotationPresent(Main.class))
-                .toList();
-
-        mainCommandMethods.forEach(method -> this.mainCommands.add(AnnotationCommandParser.parse(this, method)));
+        this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
+        this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
 
         List<String> allAliases = new ArrayList<>();
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
             allAliases.addAll(mainCommand.getAliases());
         }
-
-        Field aliasesField = ReflectionUtils.getFieldByNameIncludingSuperclasses("aliases", Command.class);
-        aliasesField.setAccessible(true);
-        aliasesField.set(this, allAliases.toArray(new String[0]));
-
-        List<String> names = new ArrayList<>();
-        names.add(this.commandName);
+        // ponytail: the no-arg constructor only learns its name from getClass(), which can't run before super().
+        setCommandField("name", this.commandName);
+        setCommandField("aliases", allAliases.toArray(new String[0]));
+        List<String> names = new ArrayList<>(List.of(this.commandName));
         names.addAll(allAliases);
+        setCommandField("names", names.toArray(new String[0]));
 
-        Field namesField = ReflectionUtils.getFieldByNameIncludingSuperclasses("names", Command.class);
-        namesField.setAccessible(true);
-        namesField.set(this, names.toArray(new String[0]));
-
-        List<Method> subcommandMethods = Arrays.stream(this.getClass().getMethods())
-                .filter(method -> method.isAnnotationPresent(Subcommand.class))
-                .toList();
-        subcommandMethods.forEach(method -> this.subCommands.add(AnnotationCommandParser.parse(this, method)));
-
-        ArgumentStringArray params = new ArgumentStringArray("params");
-        params.setDefaultValue(new String[0]);
-        params.setSuggestionCallback((sender, context, suggestionCallback) -> {
-            String[] args = this.fixArguments(context.get(params));
-
-            List<String> suggestions = this.suggest(sender, args);
-            if (suggestions.isEmpty()) return;
-            for (String suggestion : suggestions) {
-                SuggestionEntry suggestionEntry = new SuggestionEntry(suggestion);
-                if (suggestionCallback.getEntries().contains(suggestionEntry)) continue;
-                suggestionCallback.addEntry(suggestionEntry);
+        // Literals first so "/cmd reload" beats a @Main(String); native-typed overloads before word ones.
+        for (AnnotationSubCommand sub : this.subCommands) {
+            for (String label : labels(sub)) {
+                List<Argument<?>> literals = new ArrayList<>();
+                for (String token : label.trim().split("\\s+")) literals.add(ArgumentType.Literal(token));
+                this.addSyntaxes(sub, literals);
             }
-        });
+        }
+        this.mainCommands.stream()
+                .sorted(Comparator.comparing(main -> !firstArgumentNative(main)))
+                .forEach(main -> this.addSyntaxes(main, List.of()));
 
-        setDefaultExecutor(this::execute);
-        addSyntax(this::execute, params);
+        AnnotationSubCommand bareMain = this.mainCommands.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
+        setDefaultExecutor((sender, context) -> {
+            // Called for the bare command and for input that matches no syntax.
+            if (bareMain != null && !context.getInput().trim().contains(" ")) this.execute(sender, context, bareMain, new Argument<?>[1]);
+            else this.formatUsage(sender);
+        });
 
         boolean allMainCommandsHavePermissions = !this.mainCommands.isEmpty() &&
                 this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null);
-
         if (allMainCommandsHavePermissions) {
-            setCondition((commandSender, s) -> {
-                Permissable permissable = new Permissable(null);
-                if (commandSender instanceof Player player) {
-                    permissable = new Permissable(player.getUuid());
-                }
-
-                Permissable finalPermissable = permissable;
-                return this.mainCommands.stream().anyMatch(cmd -> finalPermissable.hasPermission(cmd.getPermission()));
-            });
+            setCondition((sender, input) -> this.mainCommands.stream().anyMatch(cmd -> permissable(sender).hasPermission(cmd.getPermission())));
         }
     }
 
-    private String[] fixArguments(String[] args) {
-        if (args.length > 0 && args[args.length - 1].equals("\u0000")) {
-            args = Arrays.copyOf(args, args.length);
-            args[args.length - 1] = "";
+    /**
+     * One syntax per allowed argument count: all required arguments, then each trailing @Optional one by one.
+     */
+    private void addSyntaxes(AnnotationSubCommand sub, List<Argument<?>> prefix) {
+        Parameter[] parameters = sub.getMethod().getParameters();
+        Argument<?>[] arguments = new Argument<?>[parameters.length];
+        List<Argument<?>> syntax = new ArrayList<>(prefix);
+
+        for (int i = 1; i <= parameters.length; i++) {
+            if (i - 1 >= lastRequired(sub) && !syntax.isEmpty()) {
+                Argument<?>[] present = Arrays.copyOf(arguments, i);
+                this.addConditionalSyntax((sender, input) -> permitted(sender, sub),
+                        (sender, context) -> this.execute(sender, context, sub, present), syntax.toArray(new Argument<?>[0]));
+            }
+            if (i == parameters.length || (i > 1 && isGreedy(parameters[i - 1]))) break;
+
+            arguments[i] = this.argument(parameters[i]);
+            syntax.add(arguments[i]);
+        }
+    }
+
+    private Argument<?> argument(Parameter parameter) {
+        Function<String, Argument<?>> nativeType = NATIVE.get(parameter.getType());
+        if (nativeType != null) return nativeType.apply(parameter.getName());
+        if (isGreedy(parameter)) return ArgumentType.StringArray(parameter.getName());
+
+        return ArgumentType.Word(parameter.getName()).setSuggestionCallback((sender, context, suggestion) -> {
+            String input = suggestion.getInput().replace("\u0000", "");
+            String partial = input.substring(input.lastIndexOf(' ') + 1);
+            for (String option : AnnotationCommandExecutor.completions(parameter, sender, partial)) {
+                if (option.regionMatches(true, 0, partial, 0, partial.length())) suggestion.addEntry(new SuggestionEntry(option));
+            }
+        });
+    }
+
+    private void execute(CommandSender sender, CommandContext context, AnnotationSubCommand sub, Argument<?>[] arguments) {
+        if (sender instanceof ConsoleSender) sender = new LoggingConsoleSender();
+        if (sender instanceof Player player && MinestomCommandLoader.isDebug()) {
+            LOGGER.info("Command executed by {}: {}", player.getUsername(), context.getInput());
         }
 
-        return args;
+        try {
+            if (!permitted(sender, sub)) throw new PermissionException("You do not have permission to use this command.");
+
+            Parameter[] parameters = sub.getMethod().getParameters();
+            if (!parameters[0].getType().isInstance(sender)) throw new PermissionException("You are not allowed to execute this command.");
+
+            Object[] resolved = new Object[parameters.length];
+            resolved[0] = sender;
+            for (int i = 1; i < arguments.length; i++) {
+                resolved[i] = fromContext(context, parameters[i], arguments[i]);
+            }
+            new AnnotationCommandExecutor<>(sub, this).invoke(resolved);
+        } catch (CommandException commandException) {
+            String message = CommandErrors.message(commandException);
+            if (message == null) this.formatUsage(sender);
+            else sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, message));
+        }
+    }
+
+    private static Object fromContext(CommandContext context, Parameter parameter, Argument<?> argument) throws CommandException {
+        Object value = context.get(argument);
+        Class<?> type = parameter.getType();
+        if (value instanceof String[] array) return type == String.class ? String.join(" ", array) : array;
+        if (NATIVE.containsKey(type) || type == String.class) return value;
+        return AnnotationCommandExecutor.resolveSingle(type, (String) value);
+    }
+
+    private static boolean permitted(CommandSender sender, AnnotationSubCommand sub) {
+        return sub.getPermission() == null || permissable(sender).hasPermission(sub.getPermission());
+    }
+
+    private static Permissable permissable(CommandSender sender) {
+        return new Permissable(sender instanceof Player player ? player.getUuid() : null);
+    }
+
+    private static List<String> labels(AnnotationSubCommand sub) {
+        List<String> labels = new ArrayList<>(List.of(sub.getName()));
+        labels.addAll(sub.getAliases());
+        return labels;
+    }
+
+    private static boolean isGreedy(Parameter parameter) {
+        return parameter.getType().isArray() || (parameter.isAnnotationPresent(Greedy.class) && parameter.getType() == String.class);
+    }
+
+    private static boolean firstArgumentNative(AnnotationSubCommand sub) {
+        Parameter[] parameters = sub.getMethod().getParameters();
+        return parameters.length > 1 && NATIVE.containsKey(parameters[1].getType());
+    }
+
+    /**
+     * @return index of the last non-@Optional parameter, or 0 when every argument is optional.
+     */
+    private static int lastRequired(AnnotationSubCommand sub) {
+        Parameter[] parameters = sub.getMethod().getParameters();
+        for (int i = parameters.length - 1; i > 0; i--) {
+            if (!parameters[i].isAnnotationPresent(Optional.class)) return i;
+        }
+        return 0;
+    }
+
+    private void setCommandField(String fieldName, Object value) {
+        try {
+            Field field = Command.class.getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(this, value);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Unable to set Command." + fieldName, exception);
+        }
     }
 
     @Override
@@ -135,237 +219,12 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return this.commandName;
     }
 
-    public void execute(CommandSender sender, CommandContext context) {
-        String[] args = Arrays.stream(context.getInput().split(" ")).skip(1).toArray(String[]::new);
-
-        if (args.length < 1) {
-            if (this.mainCommands.isEmpty()) {
-                this.formatUsage(sender);
-                return;
-            }
-
-            if (this.mainCommands.size() == 1) {
-                this.executeCommand(this.mainCommands.get(0), sender, args);
-            } else {
-                this.formatUsage(sender);
-            }
-            return;
-        }
-
-        for (AnnotationSubCommand subCommand : subCommands) {
-            if (!args[0].equalsIgnoreCase(subCommand.getName()) && !subCommand.getAliases().contains(args[0].toLowerCase()))
-                continue;
-            this.executeCommand(subCommand, sender, args);
-            return;
-        }
-
-        AnnotationSubCommand matchingCommand = findMatchingMainCommand(args);
-        if (matchingCommand != null) {
-            this.executeCommand(matchingCommand, sender, args);
-        } else {
-            this.formatUsage(sender);
-        }
-    }
-
-    private AnnotationSubCommand findMatchingMainCommand(String[] args) {
-        if (mainCommands.size() == 1) {
-            return mainCommands.get(0);
-        }
-
-        for (AnnotationSubCommand mainCommand : mainCommands) {
-            if (canCommandHandleArgs(mainCommand, args)) {
-                return mainCommand;
-            }
-        }
-
-        return null;
-    }
-
-    private boolean canCommandHandleArgs(AnnotationSubCommand command, String[] args) {
-        Method method = command.getMethod();
-        Parameter[] parameters = method.getParameters();
-
-        int requiredParamCount = 0;
-        int totalParamCount = parameters.length - 1;
-
-        for (int i = 1; i < parameters.length; i++) {
-            if (!parameters[i].isAnnotationPresent(Optional.class)) {
-                requiredParamCount++;
-            }
-        }
-
-        if (args.length < requiredParamCount || args.length > totalParamCount) {
-            return false;
-        }
-
-        for (int i = 0; i < args.length && i + 1 < parameters.length; i++) {
-            Parameter param = parameters[i + 1];
-            Class<?> paramType = param.getType();
-            String arg = args[i];
-
-            if (!isArgCompatibleWithType(arg, paramType)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private boolean isArgCompatibleWithType(String arg, Class<?> type) {
-        if (type == int.class || type == Integer.class) {
-            try {
-                Integer.parseInt(arg);
-                return true;
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-
-        if (type == double.class || type == Double.class) {
-            try {
-                Double.parseDouble(arg);
-                return true;
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-
-        if (type == float.class || type == Float.class) {
-            try {
-                Float.parseFloat(arg);
-                return true;
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-
-        if (type == long.class || type == Long.class) {
-            try {
-                Long.parseLong(arg);
-                return true;
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-
-        if (type == boolean.class || type == Boolean.class) {
-            return "true".equalsIgnoreCase(arg) || "false".equalsIgnoreCase(arg);
-        }
-
-        if (type.isEnum()) {
-            try {
-                Enum.valueOf((Class<? extends Enum>) type, arg.toUpperCase());
-                return true;
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
-        }
-
-        ContextResolver<?> resolver = Resolvers.context(type);
-        if (resolver != null) {
-            try {
-                return resolver.resolve(arg) != null;
-            } catch (Exception e) {
-                return false;
-            }
-        }
-
-        return type == String.class;
-    }
-
-    private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args) {
-        Permissable permissable = new Permissable(null);
-        if (sender instanceof ConsoleSender) sender = new LoggingConsoleSender();
-        if (sender instanceof Player player) {
-            permissable = new Permissable(player.getUuid());
-            if (MinestomCommandLoader.isDebug()) {
-                LOGGER.info("Command executed by {}: {} {}", player.getUsername(), this.getCommandName(), String.join(" ", args));
-            }
-        }
-
-        if (subCommand.getPermission() != null && !(sender instanceof ConsoleSender) && !permissable.hasPermission(subCommand.getPermission())) {
-            PermissionException permissionException = new PermissionException("You do not have permission to use this command.");
-            sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(permissionException, permissionException.getMessage()));
-            return;
-        }
-
-        AnnotationCommandExecutor<CommandSender> commandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
-        AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
-
-        try {
-            commandExecutor.execute(commandSender, args);
-        } catch (CommandException commandException) {
-            if (commandException instanceof ArgumentException) {
-                this.formatUsage(sender);
-            } else if (commandException instanceof PermissionException permissionException) {
-                sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, permissionException.getMessage()));
-            } else if (commandException instanceof ContextResolverException contextResolverException) {
-                sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, "A context resolver was not found for: " + contextResolverException.getMessage()));
-            } else if (commandException instanceof ParameterException parameterException) {
-                sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, parameterException.getMessage()));
-            } else if (commandException instanceof ErrorException errorException) {
-                sender.sendMessage(MinestomCommandLoader.getFormattingProvider().formatError(commandException, "An error occurred while executing this subcommand: " + errorException.getMessage()));
-            }
-        }
-    }
-
-    public List<String> suggest(CommandSender sender, String[] args) {
-        AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
-        Permissable permissable = new Permissable(null);
-        if (sender instanceof Player player) {
-            permissable = new Permissable(player.getUuid());
-        }
-
-        List<String> options = new ArrayList<>();
-
-        for (AnnotationSubCommand mainCommand : mainCommands) {
-            if (mainCommand.getPermission() == null || permissable.hasPermission(mainCommand.getPermission())) {
-                AnnotationCommandExecutor<CommandSender> mainCommandExecutor = new AnnotationCommandExecutor<>(mainCommand, this);
-                options.addAll(mainCommandExecutor.complete(commandSender, args));
-            }
-        }
-
-        if (args.length == 1 && !this.subCommands.isEmpty()) {
-            for (AnnotationSubCommand subCommand : this.subCommands) {
-                if (subCommand.getPermission() == null) {
-                    options.add(subCommand.getName());
-                    continue;
-                }
-
-                if (permissable.hasPermission(subCommand.getPermission()))
-                    options.add(subCommand.getName());
-            }
-
-            return StringUtils.copyPartialMatches(args[0], options, new ArrayList<>(options.size()));
-        }
-
-        for (AnnotationSubCommand subCommand : this.subCommands) {
-            if (args.length < 1) {
-                if (subCommand.getPermission() == null) {
-                    options.add(subCommand.getName());
-                    continue;
-                }
-
-                if (permissable.hasPermission(subCommand.getPermission()))
-                    options.add(subCommand.getName());
-                continue;
-            }
-
-            if (!args[0].equalsIgnoreCase(subCommand.getName()) && !subCommand.getAliases().contains(args[0].toLowerCase()))
-                continue;
-            AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
-            options.addAll(subCommandExecutor.complete(commandSender, args));
-        }
-
-        return options;
-    }
-
     public void register(CommandManager commandManager) {
         try {
             commandManager.register(this);
             if (MinestomCommandLoader.isDebug()) {
                 LOGGER.info("Registered command: {}", this.getCommandName());
-                if (!Arrays.stream(this.getAliases()).toList().isEmpty()) {
+                if (this.getAliases().length > 0) {
                     LOGGER.info("- Registered aliases: {}", String.join(", ", this.getAliases()));
                 }
             }
@@ -375,27 +234,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     }
 
     public void formatUsage(CommandSender sender) {
-        Permissable permissable = new Permissable(null);
-        if (sender instanceof Player player) {
-            permissable = new Permissable(player.getUuid());
-        }
-
-        List<String> usageMessages = new ArrayList<>();
-
-        for (AnnotationSubCommand mainCommand : this.mainCommands) {
-            if (mainCommand.getPermission() == null || permissable.hasPermission(mainCommand.getPermission())) {
-                String usage = "/" + this.getCommandName() + mainCommand.getUsage() + " - " + mainCommand.getDescription();
-                usageMessages.add(usage);
-            }
-        }
-
-        for (AnnotationSubCommand subCommand : this.subCommands) {
-            if (subCommand.getPermission() == null || permissable.hasPermission(subCommand.getPermission())) {
-                String usage = "/" + this.getCommandName() + " " + subCommand.getName() + subCommand.getUsage() + " - " + subCommand.getDescription();
-                usageMessages.add(usage);
-            }
-        }
-
+        Permissable permissable = permissable(sender);
+        List<String> usageMessages = AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, permissable::hasPermission);
         if (usageMessages.isEmpty()) {
             sender.sendMessage(Component.text("No available command syntaxes.", TextColor.fromHexString("#FF6B6B")));
             return;

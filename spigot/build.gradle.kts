@@ -2,9 +2,8 @@ dependencies {
 
     api(project(":common"))
 
-    compileOnly("org.purpurmc.purpur:purpur-api:1.20.4-R0.1-SNAPSHOT") {
-        exclude(group = "net.kyori", module = "adventure-api")
-    }
+    // Oldest API we support; compiling against plain Spigot catches accidental use of Paper-only API.
+    compileOnly("org.spigotmc:spigot-api:1.21.11-R0.2-SNAPSHOT")
     api("net.kyori:adventure-api:5.1.1")
-    compileOnly("com.mojang:authlib:3.11.50")
+    api("net.kyori:adventure-text-serializer-legacy:5.1.1")
 }
