@@ -11,6 +11,9 @@ import java.util.*;
 import java.util.function.Predicate;
 
 public class AnnotationCommandParser {
+    private static final Set<Class<?>> LITERAL_SAFE = Set.of(int.class, Integer.class, long.class, Long.class, double.class, Double.class,
+            float.class, Float.class, boolean.class, Boolean.class);
+
     public static List<AnnotationSubCommand> parseAll(AnnotationCommandImpl baseCommand, Class<? extends Annotation> annotation) {
         return Arrays.stream(baseCommand.getClass().getMethods())
                 .filter(method -> method.isAnnotationPresent(annotation))
@@ -74,6 +77,19 @@ public class AnnotationCommandParser {
             }
         }
         return new ArrayList<>(prefixes);
+    }
+
+    public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands) {
+        List<String> arguments = mainCommands.stream()
+                .map(main -> main.getMethod().getParameters())
+                .filter(parameters -> parameters.length > 1 && !LITERAL_SAFE.contains(parameters[1].getType()))
+                .map(parameters -> "<" + parameters[1].getName() + ">")
+                .distinct().toList();
+        List<String> literals = subCommands.stream().flatMap(sub -> sub.labels().stream()).map(label -> tokens(label)[0]).distinct().toList();
+        if (arguments.isEmpty() || literals.isEmpty()) return null;
+
+        return "Ambiguous command /" + commandName + ": the subcommands " + String.join(", ", literals) + " take precedence over the @Main argument "
+                + String.join(", ", arguments) + ", so a value spelled exactly like one of them can never reach @Main.";
     }
 
     public static String[] tokens(String label) {

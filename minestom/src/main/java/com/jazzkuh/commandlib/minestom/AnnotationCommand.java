@@ -72,6 +72,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     private void init() {
         this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
         this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
+        String ambiguity = AnnotationCommandParser.ambiguityWarning(this.commandName, this.mainCommands, this.subCommands);
+        if (ambiguity != null) LOGGER.warn(ambiguity);
 
         List<String> allAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
         // ponytail: the no-arg constructor only learns its name from getClass(), which can't run before super().
