@@ -233,7 +233,7 @@ public final class BrigadierTreeBuilder<S> {
     }
 
     private static Stream<String> labels(AnnotationSubCommand sub) {
-        return Stream.concat(Stream.of(sub.getName()), sub.getAliases().stream());
+        return sub.labels().stream();
     }
 
     private static String[] tokens(String label) {

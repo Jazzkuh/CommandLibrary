@@ -87,6 +87,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         List<String> allAliases = new ArrayList<>();
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
             allAliases.addAll(mainCommand.getAliases());
+            allAliases.addAll(mainCommand.getHiddenAliases());
         }
 
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> {

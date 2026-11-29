@@ -18,6 +18,8 @@ import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.ConsoleSender;
 import net.minestom.server.command.builder.Command;
 import net.minestom.server.command.builder.CommandContext;
+import net.minestom.server.command.builder.CommandSyntax;
+import net.minestom.server.command.builder.condition.CommandCondition;
 import net.minestom.server.command.builder.arguments.Argument;
 import net.minestom.server.command.builder.arguments.ArgumentType;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
@@ -65,10 +67,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
         this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
 
-        List<String> allAliases = new ArrayList<>();
-        for (AnnotationSubCommand mainCommand : this.mainCommands) {
-            allAliases.addAll(mainCommand.getAliases());
-        }
+        List<String> allAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
         // ponytail: the no-arg constructor only learns its name from getClass(), which can't run before super().
         setCommandField("name", this.commandName);
         setCommandField("aliases", allAliases.toArray(new String[0]));
@@ -78,15 +77,18 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
         // Literals first so "/cmd reload" beats a @Main(String); native-typed overloads before word ones.
         for (AnnotationSubCommand sub : this.subCommands) {
-            for (String label : labels(sub)) {
-                List<Argument<?>> literals = new ArrayList<>();
-                for (String token : label.trim().split("\\s+")) literals.add(ArgumentType.Literal(token));
-                this.addSyntaxes(sub, literals);
+            for (String label : sub.visibleLabels()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), false);
+            for (String label : sub.getHiddenAliases()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), true);
+        }
+        for (List<String> prefix : AnnotationCommandParser.hiddenPrefixes(this.subCommands)) {
+            Argument<?>[] literals = literals(prefix).toArray(new Argument<?>[0]);
+            if (this.getSyntaxes().stream().noneMatch(syntax -> Arrays.equals(syntax.getArguments(), literals))) {
+                this.addConditionalSyntax((sender, input) -> input != null, (sender, context) -> this.formatUsage(sender), literals);
             }
         }
         this.mainCommands.stream()
                 .sorted(Comparator.comparing(main -> !firstArgumentNative(main)))
-                .forEach(main -> this.addSyntaxes(main, List.of()));
+                .forEach(main -> this.addSyntaxes(main, List.of(), false));
 
         AnnotationSubCommand bareMain = this.mainCommands.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
         setDefaultExecutor((sender, context) -> {
@@ -105,7 +107,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     /**
      * One syntax per allowed argument count: all required arguments, then each trailing @Optional one by one.
      */
-    private void addSyntaxes(AnnotationSubCommand sub, List<Argument<?>> prefix) {
+    private void addSyntaxes(AnnotationSubCommand sub, List<Argument<?>> prefix, boolean hidden) {
         Parameter[] parameters = sub.getMethod().getParameters();
         Argument<?>[] arguments = new Argument<?>[parameters.length];
         List<Argument<?>> syntax = new ArrayList<>(prefix);
@@ -113,7 +115,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         for (int i = 1; i <= parameters.length; i++) {
             if (i - 1 >= lastRequired(sub) && !syntax.isEmpty()) {
                 Argument<?>[] present = Arrays.copyOf(arguments, i);
-                this.addConditionalSyntax((sender, input) -> permitted(sender, sub),
+                this.addConditionalSyntax((sender, input) -> (!hidden || input != null) && permitted(sender, sub),
                         (sender, context) -> this.execute(sender, context, sub, present), syntax.toArray(new Argument<?>[0]));
             }
             if (i == parameters.length || (i > 1 && isGreedy(parameters[i - 1]))) break;
@@ -178,10 +180,10 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return new Permissable(sender instanceof Player player ? player.getUuid() : null);
     }
 
-    private static List<String> labels(AnnotationSubCommand sub) {
-        List<String> labels = new ArrayList<>(List.of(sub.getName()));
-        labels.addAll(sub.getAliases());
-        return labels;
+    private static List<Argument<?>> literals(List<String> tokens) {
+        List<Argument<?>> literals = new ArrayList<>();
+        for (String token : tokens) literals.add(ArgumentType.Literal(token));
+        return literals;
     }
 
     private static boolean isGreedy(Parameter parameter) {
@@ -222,15 +224,32 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     public void register(CommandManager commandManager) {
         try {
             commandManager.register(this);
+            List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
+            if (!hiddenAliases.isEmpty()) commandManager.register(this.hiddenCommand(hiddenAliases));
+
             if (MinestomCommandLoader.isDebug()) {
                 LOGGER.info("Registered command: {}", this.getCommandName());
                 if (this.getAliases().length > 0) {
                     LOGGER.info("- Registered aliases: {}", String.join(", ", this.getAliases()));
                 }
+                if (!hiddenAliases.isEmpty()) {
+                    LOGGER.info("- Registered hidden aliases: {}", String.join(", ", hiddenAliases));
+                }
             }
         } catch (Exception exception) {
             LOGGER.info("Unable to register command: {}", this.getCommandName());
         }
+    }
+
+    private Command hiddenCommand(List<String> names) {
+        Command hidden = new Command(names.get(0), names.subList(1, names.size()).toArray(new String[0]));
+        CommandCondition condition = this.getCondition();
+        hidden.setCondition((sender, input) -> input != null && (condition == null || condition.canUse(sender, input)));
+        hidden.setDefaultExecutor(this.getDefaultExecutor());
+        for (CommandSyntax syntax : this.getSyntaxes()) {
+            hidden.addConditionalSyntax(syntax.getCommandCondition(), syntax.getExecutor(), syntax.getArguments());
+        }
+        return hidden;
     }
 
     public void formatUsage(CommandSender sender) {

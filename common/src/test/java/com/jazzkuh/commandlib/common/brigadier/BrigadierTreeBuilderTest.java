@@ -63,6 +63,7 @@ public class BrigadierTreeBuilderTest {
         }
 
         @Subcommand("team add")
+        @HiddenAlias("team voeg")
         public void teamAdd(String sender, String name) {
             last = List.of("team add", name);
         }
@@ -75,6 +76,7 @@ public class BrigadierTreeBuilderTest {
 
         @Subcommand("say")
         @Alias("s")
+        @HiddenAlias("zeg|roep luid")
         public void say(String sender, @Greedy String message) {
             last = List.of("say", message);
         }
@@ -252,5 +254,68 @@ public class BrigadierTreeBuilderTest {
         queue.forEach(Runnable::run);
         assertEquals(List.of("team add", "bob"), last);
         assertEquals(List.of("error: An error occurred while executing this subcommand: kaboom"), player.out());
+    }
+
+    @Test
+    public void hiddenAliasesRun() throws CommandSyntaxException {
+        dispatcher.execute("test zeg hallo daar", player);
+        assertEquals(List.of("say", "hallo daar"), last);
+
+        dispatcher.execute("test roep luid hoi", player);
+        assertEquals(List.of("say", "hoi"), last);
+
+        dispatcher.execute("test team voeg bob", player);
+        assertEquals(List.of("team add", "bob"), last);
+    }
+
+    @Test
+    public void hiddenAliasesLeaveUsageAlone() throws CommandSyntaxException {
+        dispatcher.execute("test", admin);
+        assertFalse(admin.out().get(0).contains("zeg"));
+        assertFalse(admin.out().get(0).contains("voeg"));
+    }
+
+    @Test
+    public void hiddenAliasesAreStrippedFromTheClientTree() throws CommandSyntaxException {
+        TestCommand command = new TestCommand();
+        List<com.jazzkuh.commandlib.common.AnnotationSubCommand> subs = AnnotationCommandParser.parseAll(command, Subcommand.class);
+        assertEquals(List.of(List.of("zeg"), List.of("roep"), List.of("team", "voeg")),
+                AnnotationCommandParser.hiddenPrefixes(subs));
+
+        com.mojang.brigadier.tree.RootCommandNode<FakeSource> client = new com.mojang.brigadier.tree.RootCommandNode<>();
+        copy(dispatcher.getRoot(), client);
+        HiddenAliases.of(List.of("test"), List.of(), subs).strip(client);
+
+        var test = client.getChild("test");
+        assertNull(test.getChild("zeg"));
+        assertNull(test.getChild("roep"));
+        assertNull(test.getChild("team").getChild("voeg"));
+        assertNotNull(test.getChild("team").getChild("add"));
+        assertNotNull(test.getChild("say"));
+        assertNotNull(test.getChild("s"));
+
+        dispatcher.execute("test zeg nog steeds", player);
+        assertEquals(List.of("say", "nog steeds"), last);
+    }
+
+    @Test
+    public void hiddenRootAliasesAreStripped() {
+        com.mojang.brigadier.tree.RootCommandNode<FakeSource> client = new com.mojang.brigadier.tree.RootCommandNode<>();
+        client.addChild(com.mojang.brigadier.builder.LiteralArgumentBuilder.<FakeSource>literal("test").build());
+        client.addChild(com.mojang.brigadier.builder.LiteralArgumentBuilder.<FakeSource>literal("tst").build());
+        client.addChild(com.mojang.brigadier.builder.LiteralArgumentBuilder.<FakeSource>literal("plugin:tst").build());
+
+        HiddenAliases.of(List.of("test"), List.of("tst", "plugin:tst"), List.of()).strip(client);
+        assertNotNull(client.getChild("test"));
+        assertNull(client.getChild("tst"));
+        assertNull(client.getChild("plugin:tst"));
+    }
+
+    private static <S> void copy(com.mojang.brigadier.tree.CommandNode<S> from, com.mojang.brigadier.tree.CommandNode<S> to) {
+        for (com.mojang.brigadier.tree.CommandNode<S> child : from.getChildren()) {
+            com.mojang.brigadier.tree.CommandNode<S> node = child.createBuilder().build();
+            to.addChild(node);
+            copy(child, node);
+        }
     }
 }

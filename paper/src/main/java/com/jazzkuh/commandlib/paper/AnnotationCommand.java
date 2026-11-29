@@ -7,6 +7,7 @@ import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Subcommand;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierPlatform;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierTreeBuilder;
+import com.jazzkuh.commandlib.common.brigadier.HiddenAliases;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.context.CommandContext;
@@ -22,6 +23,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public class AnnotationCommand implements AnnotationCommandImpl {
     private static BrigadierPlatform<CommandSourceStack> platform(JavaPlugin plugin) {
@@ -98,20 +101,31 @@ public class AnnotationCommand implements AnnotationCommandImpl {
      * command registrations through the COMMANDS lifecycle event.
      */
     public void register(JavaPlugin plugin) {
-        List<String> allAliases = new ArrayList<>();
-        for (AnnotationSubCommand mainCommand : this.mainCommands) {
-            allAliases.addAll(mainCommand.getAliases());
-        }
+        List<String> visibleAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
+        List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
+        List<String> allAliases = new ArrayList<>(visibleAliases);
+        allAliases.addAll(hiddenAliases);
         String description = this.mainCommands.isEmpty() ? null : this.mainCommands.get(0).getDescription();
+
+        boolean hides = !hiddenAliases.isEmpty() || !AnnotationCommandParser.hiddenPrefixes(this.subCommands).isEmpty();
+        if (hides) HiddenAliasListener.listen(plugin);
 
         // Fires again on /minecraft:reload; building a fresh tree each time keeps that idempotent.
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this, this.mainCommands, this.subCommands), description, allAliases);
+            Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this, this.mainCommands, this.subCommands), description, allAliases);
+            if (hides) {
+                Set<String> hiddenLabels = registered.stream().filter(label -> hiddenAliases.contains(label.substring(label.indexOf(':') + 1))).collect(Collectors.toSet());
+                Set<String> rootLabels = registered.stream().filter(label -> !hiddenLabels.contains(label)).collect(Collectors.toSet());
+                HiddenAliasListener.update(plugin, this.getCommandName(), HiddenAliases.of(rootLabels, hiddenLabels, this.subCommands));
+            }
 
             if (PaperCommandLoader.isDebug()) {
                 plugin.getLogger().info("Registered command: " + this.getCommandName());
-                if (!allAliases.isEmpty()) {
-                    plugin.getLogger().info("- Registered aliases: " + String.join(", ", allAliases));
+                if (!visibleAliases.isEmpty()) {
+                    plugin.getLogger().info("- Registered aliases: " + String.join(", ", visibleAliases));
+                }
+                if (!hiddenAliases.isEmpty()) {
+                    plugin.getLogger().info("- Registered hidden aliases: " + String.join(", ", hiddenAliases));
                 }
             }
         });

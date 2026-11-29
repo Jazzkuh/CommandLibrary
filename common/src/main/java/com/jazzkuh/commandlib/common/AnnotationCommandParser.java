@@ -5,9 +5,7 @@ import com.jazzkuh.commandlib.common.annotations.*;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
 import java.util.function.Predicate;
 
 public class AnnotationCommandParser {
@@ -35,9 +33,44 @@ public class AnnotationCommandParser {
         return lines;
     }
 
+    public static List<String> rootAliases(List<AnnotationSubCommand> mainCommands) {
+        return mainCommands.stream().flatMap(main -> main.getAliases().stream()).distinct().toList();
+    }
+
+    public static List<String> hiddenRootAliases(List<AnnotationSubCommand> mainCommands) {
+        return mainCommands.stream().flatMap(main -> main.getHiddenAliases().stream()).distinct().toList();
+    }
+
+    public static List<List<String>> hiddenPrefixes(List<AnnotationSubCommand> subCommands) {
+        List<String[]> visible = subCommands.stream().flatMap(sub -> sub.visibleLabels().stream()).map(AnnotationCommandParser::tokens).toList();
+        Set<List<String>> prefixes = new LinkedHashSet<>();
+        for (AnnotationSubCommand subCommand : subCommands) {
+            for (String hidden : subCommand.getHiddenAliases()) {
+                String[] tokens = tokens(hidden);
+                for (int length = 1; length <= tokens.length; length++) {
+                    String[] prefix = Arrays.copyOf(tokens, length);
+                    if (visible.stream().noneMatch(label -> startsWith(label, prefix))) {
+                        prefixes.add(List.of(prefix));
+                        break;
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(prefixes);
+    }
+
+    public static String[] tokens(String label) {
+        return label.trim().split("\\s+");
+    }
+
+    public static boolean startsWith(String[] tokens, String[] prefix) {
+        return tokens.length >= prefix.length && Arrays.equals(tokens, 0, prefix.length, prefix, 0, prefix.length);
+    }
+
     public static AnnotationSubCommand parse(AnnotationCommandImpl baseCommand, Method method) {
         String name = null;
         List<String> aliases = new ArrayList<>();
+        List<String> hiddenAliases = new ArrayList<>();
         String permission = null;
         String description = "No description provided";
         String usage = "";
@@ -45,11 +78,8 @@ public class AnnotationCommandParser {
         if (method.isAnnotationPresent(Main.class)) name = baseCommand.getCommandName();
         else if (method.isAnnotationPresent(Subcommand.class)) name = method.getAnnotation(Subcommand.class).value();
 
-        if (method.isAnnotationPresent(Alias.class)) {
-            Alias alias = method.getAnnotation(Alias.class);
-            if (alias.value().contains("|")) aliases = Arrays.asList(alias.value().split("\\|"));
-            else if (!alias.value().isEmpty()) aliases.add(alias.value());
-        }
+        if (method.isAnnotationPresent(Alias.class)) aliases = split(method.getAnnotation(Alias.class).value());
+        if (method.isAnnotationPresent(HiddenAlias.class)) hiddenAliases = split(method.getAnnotation(HiddenAlias.class).value());
 
         if (method.isAnnotationPresent(Description.class)) description = method.getAnnotation(Description.class).value();
         if (method.isAnnotationPresent(Permission.class)) permission = method.getAnnotation(Permission.class).value();
@@ -74,6 +104,12 @@ public class AnnotationCommandParser {
             usage = paramUsage.toString();
         }
         usage = !usage.isEmpty() ? " " + usage : "";
-        return new AnnotationSubCommand(name, usage, aliases, description, permission, method);
+        return new AnnotationSubCommand(name, usage, aliases, hiddenAliases, description, permission, method);
+    }
+
+    private static List<String> split(String value) {
+        if (value.contains("|")) return Arrays.asList(value.split("\\|"));
+        if (!value.isEmpty()) return new ArrayList<>(List.of(value));
+        return new ArrayList<>();
     }
 }

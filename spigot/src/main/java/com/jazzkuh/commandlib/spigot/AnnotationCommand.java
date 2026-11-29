@@ -18,8 +18,10 @@ import org.jetbrains.annotations.NotNull;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public class AnnotationCommand extends Command implements AnnotationCommandImpl {
@@ -145,28 +147,20 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
         for (AnnotationSubCommand subCommand : this.subCommands) {
             if (subCommand.getPermission() != null && !sender.hasPermission(subCommand.getPermission())) continue;
-            String[] name = nameTokens(subCommand);
+            for (String label : subCommand.labels()) {
+                String[] name = AnnotationCommandParser.tokens(label);
 
-            if (name.length <= index && prefixMatches(args, name, name.length)) {
-                String[] effectiveArgs = name.length > 1 ? collapse(args, name.length, subCommand.getName()) : args;
-                AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
-                options.addAll(subCommandExecutor.complete(commandSender, effectiveArgs));
-            } else if (name.length > index && prefixMatches(args, name, index)
-                    && startsWithIgnoreCase(name[index], partial)) {
-                options.add(name[index]);
-            }
-
-            if (index == 0) {
-                for (String subAlias : subCommand.getAliases()) {
-                    if (startsWithIgnoreCase(subAlias, partial)) options.add(subAlias);
+                if (name.length <= index && prefixMatches(args, name, name.length)) {
+                    String[] effectiveArgs = name.length > 1 ? collapse(args, name.length, subCommand.getName()) : args;
+                    AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
+                    options.addAll(subCommandExecutor.complete(commandSender, effectiveArgs));
+                } else if (name.length > index && prefixMatches(args, name, index)
+                        && startsWithIgnoreCase(name[index], partial) && subCommand.visibleLabels().contains(label)) {
+                    options.add(name[index]);
                 }
             }
         }
         return new ArrayList<>(options);
-    }
-
-    private static String[] nameTokens(AnnotationSubCommand subCommand) {
-        return subCommand.getName().trim().split("\\s+");
     }
 
     private static boolean prefixMatches(String[] args, String[] name, int count) {
@@ -178,10 +172,12 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     }
 
     private static int matchLength(AnnotationSubCommand subCommand, String[] args) {
-        String[] name = nameTokens(subCommand);
-        if (name.length <= args.length && prefixMatches(args, name, name.length)) return name.length;
-        if (args.length >= 1 && subCommand.getAliases().contains(args[0].toLowerCase())) return 1;
-        return 0;
+        int length = 0;
+        for (String label : subCommand.labels()) {
+            String[] name = AnnotationCommandParser.tokens(label);
+            if (name.length > length && name.length <= args.length && prefixMatches(args, name, name.length)) length = name.length;
+        }
+        return length;
     }
 
     private static String[] collapse(String[] args, int count, String name) {
@@ -197,11 +193,11 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
     public void register(JavaPlugin plugin) {
         try {
-            List<String> allAliases = new ArrayList<>();
-            for (AnnotationSubCommand mainCommand : this.mainCommands) {
-                allAliases.addAll(mainCommand.getAliases());
-            }
-            this.setAliases(allAliases);
+            List<String> allAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
+            List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
+            List<String> registeredAliases = new ArrayList<>(allAliases);
+            registeredAliases.addAll(hiddenAliases);
+            this.setAliases(registeredAliases);
 
             boolean allMainCommandsHavePermissions = !this.mainCommands.isEmpty() &&
                     this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null);
@@ -216,6 +212,15 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
             CommandMap commandMap = (CommandMap) bukkitCommandMap.get(Bukkit.getServer());
             commandMap.register(plugin.getName(), this);
+
+            String namespace = plugin.getName().toLowerCase(Locale.ROOT) + ":";
+            Set<String> hiddenLabels = new HashSet<>();
+            for (String alias : hiddenAliases) {
+                String label = alias.toLowerCase(Locale.ROOT);
+                if (this.getAliases().contains(alias)) hiddenLabels.add(label);
+                hiddenLabels.add(namespace + label);
+            }
+            HiddenAliasListener.hide(plugin, hiddenLabels);
 
             if (SpigotCommandLoader.isDebug()) {
                 plugin.getLogger().info("Registered command: " + this.getCommandName());

@@ -7,6 +7,7 @@ import net.kyori.adventure.text.TextComponent;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.command.CommandManager;
 import net.minestom.server.command.CommandSender;
+import net.minestom.server.command.GraphProbe;
 import net.minestom.server.command.builder.arguments.ArgumentLiteral;
 import net.minestom.server.command.builder.arguments.ArgumentWord;
 import net.minestom.server.command.builder.arguments.number.ArgumentInteger;
@@ -56,11 +57,13 @@ public class AnnotationCommandTest {
 
         @Main
         @Alias("t")
+        @HiddenAlias("tt")
         public void byAmount(CommandSender sender, int amount, @Optional TimeUnit unit) {
             last = Arrays.asList("amount", amount, unit);
         }
 
         @Subcommand("team add")
+        @HiddenAlias("team voeg")
         public void teamAdd(CommandSender sender, String name) {
             last = List.of("team add", name);
         }
@@ -72,6 +75,7 @@ public class AnnotationCommandTest {
 
         @Subcommand("say")
         @Alias("s")
+        @HiddenAlias("zeg")
         public void say(CommandSender sender, @Greedy String message) {
             last = List.of("say", message);
         }
@@ -164,5 +168,29 @@ public class AnnotationCommandTest {
         assertTrue(children.toString(), children.contains(ArgumentInteger.class));
         assertTrue(children.toString(), children.contains(ArgumentWord.class));
         assertTrue(children.toString(), children.contains(ArgumentLiteral.class));
+    }
+
+    @Test
+    public void hiddenAliasesRun() {
+        commands.execute(sender, "test zeg hoi daar");
+        assertEquals(List.of("say", "hoi daar"), last);
+
+        commands.execute(sender, "test team voeg bob");
+        assertEquals(List.of("team add", "bob"), last);
+
+        commands.execute(sender, "tt 7");
+        assertEquals(Arrays.asList("amount", 7, null), last);
+    }
+
+    @Test
+    public void hiddenAliasesStayOutOfTheClientGraph() {
+        assertTrue(GraphProbe.visible(commands.getCommands(), sender, "test", "say"));
+        assertTrue(GraphProbe.visible(commands.getCommands(), sender, "test", "s"));
+        assertTrue(GraphProbe.visible(commands.getCommands(), sender, "test", "team", "add"));
+        assertTrue(GraphProbe.visible(commands.getCommands(), sender, "t"));
+
+        assertFalse(GraphProbe.visible(commands.getCommands(), sender, "test", "zeg"));
+        assertFalse(GraphProbe.visible(commands.getCommands(), sender, "test", "team", "voeg"));
+        assertFalse(GraphProbe.visible(commands.getCommands(), sender, "tt"));
     }
 }
