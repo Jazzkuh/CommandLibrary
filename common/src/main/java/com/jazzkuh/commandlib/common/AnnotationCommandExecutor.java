@@ -1,82 +1,115 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Optional;
+import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.exception.*;
 import com.jazzkuh.commandlib.common.resolvers.CompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.ContextResolver;
 import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.*;
 import java.util.stream.StreamSupport;
 
 public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, AnnotationCommandImpl annotationCommand) {
-    public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+    public Object[] resolve(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
         Method method = this.subCommand.getMethod();
-        List<Parameter> parameters = Arrays.stream(this.subCommand.getMethod().getParameters()).toList();
+        Parameter[] parameters = method.getParameters();
+        int offset = method.isAnnotationPresent(Main.class) ? 1 : 0;
 
-        Object[] resolvedParameters = new Object[parameters.size()];
+        long required = Arrays.stream(parameters).filter(parameter -> !parameter.isAnnotationPresent(Optional.class)).count();
+        if (args.length < required - offset) throw new ArgumentException();
+        if (!parameters[0].getType().isInstance(sender.getSender())) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
+
+        Object[] resolvedParameters = new Object[parameters.length];
         resolvedParameters[0] = sender.getSender();
 
-        int size = parameters.stream().filter(parameter -> !parameter.isAnnotationPresent(Optional.class)).toList().size();
-        int paramSize = method.isAnnotationPresent(Main.class) ? size - 1 : size;
-
-        if (args.length < paramSize) throw new ArgumentException();
-        if (!method.getParameterTypes()[0].isInstance(sender.getSender())) throw new PermissionException("You are not allowed to execute this command.");
-
-        for (int i = 1; i < parameters.size(); i++) {
-            Parameter parameter = parameters.get(i);
+        for (int i = 1; i < parameters.length; i++) {
+            Parameter parameter = parameters[i];
             Class<?> paramClass = parameter.getType();
+            if (Resolvers.context(paramClass) == null && !paramClass.isEnum()) throw new ContextResolverException(paramClass.getName());
 
-            ContextResolver<?> contextResolver = Resolvers.context(paramClass);
-            if (contextResolver == null) {
-                if (!paramClass.isEnum()) throw new ContextResolverException(paramClass.getName());
+            int argumentIndex = i - offset;
+            if (args.length <= argumentIndex && parameter.isAnnotationPresent(Optional.class)) continue;
 
-                int argumentIndex = method.isAnnotationPresent(Main.class) ? i - 1 : i;
-                if (args.length <= argumentIndex && parameter.isAnnotationPresent(Optional.class)) {
-                    resolvedParameters[i] = null;
-                } else {
-                    Object resolvedObject;
-                    try {
-                        resolvedObject = Enum.valueOf((Class<? extends Enum>) paramClass, method.isAnnotationPresent(Main.class) ? args[i - 1].toUpperCase() : args[i].toUpperCase());
-                    } catch (Exception exception) {
-                        throw new ParameterException("Cannot resolver parameter " + (method.isAnnotationPresent(Main.class) ? args[i - 1] : args[i]) + " for type " + paramClass.getSimpleName());
-                    }
-
-                    resolvedParameters[i] = resolvedObject;
-                }
+            if (parameter.isAnnotationPresent(Greedy.class) && paramClass == String.class) {
+                resolvedParameters[i] = String.join(" ", Arrays.copyOfRange(args, argumentIndex, args.length));
                 continue;
             }
 
-            int argumentIndex = method.isAnnotationPresent(Main.class) ? i - 1 : i;
-            if (args.length <= argumentIndex && parameter.isAnnotationPresent(Optional.class)) {
-                resolvedParameters[i] = null;
-            } else {
-                if (parameter.isAnnotationPresent(Greedy.class) && paramClass == String.class) {
-                    String[] array = Arrays.copyOfRange(args, argumentIndex, args.length);
-                    resolvedParameters[i] = String.join(" ", array);
-                    continue;
-                }
-
-                Object resolvedObject = contextResolver.resolve(method.isAnnotationPresent(Main.class) ? args[i - 1] : args[i]);
-                if (resolvedObject == null) {
-                    throw new ParameterException("Cannot resolver parameter " + (method.isAnnotationPresent(Main.class) ? args[i - 1] : args[i]) + " for type " + paramClass.getSimpleName());
-                }
-                resolvedParameters[i] = resolvedObject;
-            }
+            resolvedParameters[i] = resolveSingle(paramClass, args[argumentIndex]);
+            checkRange(parameter, resolvedParameters[i]);
         }
+        return resolvedParameters;
+    }
 
+    public static void checkRange(Parameter parameter, Object value) throws ParameterException {
+        Range range = parameter.getAnnotation(Range.class);
+        if (range == null || !(value instanceof Number number)) return;
+
+        double amount = number.doubleValue();
+        if (amount < range.min()) throw new ParameterException(CommandMessages.get(CommandMessage.NUMBER_TOO_SMALL, value, bound(range.min())));
+        if (amount > range.max()) throw new ParameterException(CommandMessages.get(CommandMessage.NUMBER_TOO_BIG, value, bound(range.max())));
+    }
+
+    private static String bound(double bound) {
+        return bound == Math.rint(bound) && Math.abs(bound) < 1e15 ? String.valueOf((long) bound) : String.valueOf(bound);
+    }
+
+    public void invoke(Object[] resolvedParameters) throws CommandException {
         try {
+            Method method = this.subCommand.getMethod();
             method.setAccessible(true);
             method.invoke(this.annotationCommand, resolvedParameters);
+        } catch (InvocationTargetException exception) {
+            exception.getCause().printStackTrace();
+            throw new ErrorException(exception.getCause().getMessage());
         } catch (Exception exception) {
             exception.printStackTrace();
             throw new ErrorException(exception.getMessage());
         }
+    }
+
+    public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        this.invoke(this.resolve(sender, args));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Object resolveSingle(Class<?> type, String raw) throws CommandException {
+        ContextResolver<?> contextResolver = Resolvers.context(type);
+        if (contextResolver != null) {
+            Object resolved = contextResolver.resolve(raw);
+            if (resolved == null) throw new ParameterException(CommandMessages.invalidArgument(type, raw));
+            return resolved;
+        }
+
+        if (!type.isEnum()) throw new ContextResolverException(type.getName());
+        try {
+            return Enum.valueOf((Class<? extends Enum>) type, raw.toUpperCase());
+        } catch (IllegalArgumentException exception) {
+            throw new ParameterException(CommandMessages.invalidArgument(type, raw));
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<String> completions(Parameter parameter, Object sender, String arg) {
+        Completion completion = parameter.getAnnotation(Completion.class);
+        CompletionResolver<Object> resolver = completion != null ? Resolvers.completion(completion.value()) : null;
+        if (resolver == null) resolver = Resolvers.completion(parameter.getType());
+        if (resolver != null) return resolver.resolve(new AnnotationCommandSender<>(sender), arg);
+
+        Class<?> type = parameter.getType();
+        if (type.isEnum()) {
+            return Arrays.stream(((Class<? extends Enum>) type).getEnumConstants()).map(value -> value.toString().toLowerCase()).toList();
+        }
+        return List.of();
     }
 
     public List<String> complete(AnnotationCommandSender<T> sender, String[] args) {

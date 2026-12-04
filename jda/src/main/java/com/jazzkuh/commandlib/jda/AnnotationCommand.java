@@ -1,5 +1,7 @@
 package com.jazzkuh.commandlib.jda;
 
+import com.jazzkuh.commandlib.common.chat.CommandMessage;
+import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.AnnotationCommandSender;
 import com.jazzkuh.commandlib.common.annotations.*;
@@ -67,7 +69,7 @@ public class AnnotationCommand extends ListenerAdapter implements AnnotationComm
 
         if (args.length < 1) {
             if (this.mainCommand == null) {
-                event.reply("Invalid usage.").queue();
+                event.reply(CommandMessages.get(CommandMessage.DISCORD_INVALID_USAGE)).queue();
                 return;
             }
 
@@ -86,7 +88,7 @@ public class AnnotationCommand extends ListenerAdapter implements AnnotationComm
 
     private void executeCommand(JDASubCommand subCommand, SlashCommandInteractionEvent event, String[] args) {
         if (subCommand.getPermission() != null && !event.getMember().hasPermission(subCommand.getPermission())) {
-            event.reply("You do not have permission to execute this command.").queue();
+            event.reply(CommandMessages.get(CommandMessage.DISCORD_NO_PERMISSION)).queue();
             return;
         }
 
@@ -98,11 +100,11 @@ public class AnnotationCommand extends ListenerAdapter implements AnnotationComm
             if (JDACommandLoader.isDebug()) System.out.println("Executed command " + subCommand.getName());
         } catch (CommandException commandException) {
             switch (commandException) {
-                case ArgumentException ignored -> event.reply("Not enough arguments.").queue();
+                case ArgumentException ignored -> event.reply(CommandMessages.get(CommandMessage.DISCORD_NOT_ENOUGH_ARGUMENTS)).queue();
                 case PermissionException permissionException -> event.reply(permissionException.getMessage()).queue();
-                case ContextResolverException contextResolverException -> event.reply("A context resolver was not found for: " + contextResolverException.getMessage()).queue();
+                case ContextResolverException contextResolverException -> event.reply(CommandMessages.get(CommandMessage.CONTEXT_RESOLVER_MISSING, contextResolverException.getMessage())).queue();
                 case ParameterException parameterException -> event.reply(parameterException.getMessage()).queue();
-                case ErrorException errorException -> event.reply("An error occurred while executing this subcommand: " + errorException.getMessage()).queue();
+                case ErrorException errorException -> event.reply(CommandMessages.get(CommandMessage.EXECUTION_ERROR, errorException.getMessage())).queue();
                 default -> {
                 }
             }
