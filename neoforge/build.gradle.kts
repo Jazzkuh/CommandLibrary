@@ -1,19 +1,18 @@
 plugins {
-    id("net.neoforged.moddev") version "2.0.148"
+    id("net.neoforged.moddev") version "2.0.149"
 }
 
 neoForge {
-    version = "26.1.2.115"
+    version = "26.2.0.95"
 }
 
 dependencies {
     api(project(":common"))
-    api("net.kyori:adventure-text-serializer-gson:5.1.1")
+    api("net.kyori:adventure-text-serializer-gson:5.2.0")
 
-    // Jar-in-jar: users only depend on this artifact. Gson ships with Minecraft.
     jarJar(project(":common"))
     listOf("adventure-api", "adventure-key", "adventure-text-serializer-gson", "adventure-text-serializer-json",
-            "adventure-text-serializer-commons").forEach { jarJar("net.kyori:$it:5.1.1") }
+            "adventure-text-serializer-commons").forEach { jarJar("net.kyori:$it:5.2.0") }
     jarJar("net.kyori:option:1.1.0")
 }
 

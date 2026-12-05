@@ -8,15 +8,15 @@ import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class BrigadierTreeBuilderTest {
     record FakeSource(Object sender, Set<String> permissions, List<String> out) {
@@ -104,7 +104,7 @@ public class BrigadierTreeBuilderTest {
     private final FakeSource player = new FakeSource("bob");
     private final FakeSource admin = new FakeSource("alice", "test.admin");
 
-    @Before
+    @BeforeEach
     public void setUp() {
         last = null;
         Resolvers.register((sender, arg) -> List.of("Notch", "jeb_"), "names");

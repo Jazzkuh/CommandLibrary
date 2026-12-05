@@ -2,12 +2,12 @@ package com.jazzkuh.commandlib.common;
 
 import com.jazzkuh.commandlib.common.annotations.*;
 import com.jazzkuh.commandlib.common.exception.*;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class AnnotationCommandExecutorTest {
     static Object[] last;
