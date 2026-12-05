@@ -1,6 +1,6 @@
 allprojects {
-    group = "com.jazzkuh.commandlib"
-    version = "2.1.0"
+    group = providers.gradleProperty("group").getOrElse("com.jazzkuh.commandlib")
+    version = providers.gradleProperty("version").getOrElse("2.1.0")
 }
 
 subprojects {
@@ -15,17 +15,23 @@ subprojects {
 
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
-        if (project.name in listOf("spigot", "common", "velocity")) {
+        if (project.name == "common") {
             options.release.set(21)
         }
         options.compilerArgs.add("-parameters")
     }
 
     dependencies {
-        "compileOnly"("org.projectlombok:lombok:1.18.42")
-        "annotationProcessor"("org.projectlombok:lombok:1.18.42")
-        "api"("org.jetbrains:annotations:23.0.0")
-        "testImplementation"("junit:junit:4.13.2")
+        "compileOnly"("org.projectlombok:lombok:1.18.48")
+        "annotationProcessor"("org.projectlombok:lombok:1.18.48")
+        "api"("org.jetbrains:annotations:26.1.0")
+        "testImplementation"(platform("org.junit:junit-bom:6.1.3"))
+        "testImplementation"("org.junit.jupiter:junit-jupiter")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
+
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
     }
 
     configure<PublishingExtension> {
@@ -50,7 +56,6 @@ subprojects {
                     password = System.getenv("DEEPSITE_MAVEN_SECRET")
                         ?: project.findProperty("deepsitePassword") as String?
                 }
-                // Reposilite expects preemptive basic auth
                 authentication {
                     create<BasicAuthentication>("basic")
                 }

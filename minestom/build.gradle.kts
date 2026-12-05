@@ -1,13 +1,12 @@
 dependencies {
     api(project(":common"))
 
-    compileOnly("net.minestom:minestom:2026.05.17c-26.1.1")
-    compileOnly("net.kyori:adventure-api:5.1.1")
-    compileOnly("org.slf4j:slf4j-api:2.0.16")
-    api("org.jline:jline:3.26.3")
-    api("org.jline:jline-terminal-jansi:3.26.3")
-    api("org.tinylog:tinylog-api:2.7.0")
-    api("org.tinylog:tinylog-impl:2.7.0")
+    compileOnly("net.minestom:minestom:2026.12.05a-26.2")
+    compileOnly("net.kyori:adventure-api:5.2.0")
+    compileOnly("org.slf4j:slf4j-api:2.0.20")
+    api("org.jline:jline:4.7.1")
+    api("org.tinylog:tinylog-api:2.8.1")
+    api("org.tinylog:tinylog-impl:2.8.1")
 
-    testImplementation("net.minestom:minestom:2026.05.17c-26.1.1")
+    testImplementation("net.minestom:minestom:2026.12.05a-26.2")
 }

@@ -13,16 +13,16 @@ import net.minestom.server.command.builder.arguments.number.ArgumentInteger;
 import net.minestom.server.entity.Player;
 import net.minestom.server.tag.TagHandler;
 import org.jetbrains.annotations.NotNull;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class AnnotationCommandTest {
     static class FakeSender implements CommandSender {
@@ -91,7 +91,7 @@ public class AnnotationCommandTest {
     private static TestCommand command;
     private FakeSender sender;
 
-    @BeforeClass
+    @BeforeAll
     public static void startServer() {
         MinecraftServer.init();
         MinestomCommandLoader.setDebug(false);
@@ -101,7 +101,7 @@ public class AnnotationCommandTest {
         command.register(commands);
     }
 
-    @Before
+    @BeforeEach
     public void reset() {
         last = null;
         sender = new FakeSender();
@@ -161,8 +161,8 @@ public class AnnotationCommandTest {
         // Minestom turns these syntaxes into the command graph it sends to the client.
         List<Class<?>> children = command.getSyntaxes().stream()
                 .<Class<?>>map(syntax -> syntax.getArguments()[0].getClass()).distinct().toList();
-        assertTrue(children.toString(), children.contains(ArgumentInteger.class));
-        assertTrue(children.toString(), children.contains(ArgumentWord.class));
-        assertTrue(children.toString(), children.contains(ArgumentLiteral.class));
+        assertTrue(children.contains(ArgumentInteger.class), children.toString());
+        assertTrue(children.contains(ArgumentWord.class), children.toString());
+        assertTrue(children.contains(ArgumentLiteral.class), children.toString());
     }
 }
