@@ -15,41 +15,61 @@ import org.jline.reader.ParsedLine;
 import org.jline.reader.UserInterruptException;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MinestomTerminal {
     private static final String PROMPT = "> ";
+    private static final Logger LOGGER = LoggerFactory.getLogger("CommandLibrary");
+    private static final AtomicBoolean STARTED = new AtomicBoolean(false);
     private static volatile Terminal terminal;
     static volatile LineReader reader;
     private static volatile boolean running = false;
 
     @ApiStatus.Internal
     public static void start() {
+        // Two console threads would both read from stdin and split typed commands
+        // between them (e.g. "stop" arriving as "st" and "op"), so only ever start one.
+        if (!STARTED.compareAndSet(false, true)) {
+            LOGGER.warn("Ignoring duplicate console terminal start; only one terminal may read from stdin.",
+                    new IllegalStateException("MinestomTerminal.start() called more than once"));
+            return;
+        }
+
+        running = true;
         final Thread thread = new Thread(null, () -> {
+            final Terminal localTerminal;
             try {
-                terminal = TerminalBuilder.terminal();
+                localTerminal = TerminalBuilder.terminal();
             } catch (IOException e) {
-                e.printStackTrace();
+                LOGGER.error("Failed to create console terminal.", e);
+                return;
             }
-            reader = LineReaderBuilder.builder()
+            final LineReader localReader = LineReaderBuilder.builder()
                     .completer(new MinestomCompleter())
-                    .terminal(terminal)
+                    .terminal(localTerminal)
                     .build();
-            running = true;
+            terminal = localTerminal;
+            reader = localReader;
 
             while (running) {
-                String command;
                 try {
-                    command = reader.readLine(PROMPT);
-                    var commandManager = MinecraftServer.getCommandManager();
+                    final String command = localReader.readLine(PROMPT);
+                    final var commandManager = MinecraftServer.getCommandManager();
                     commandManager.execute(commandManager.getConsoleSender(), command);
                 } catch (UserInterruptException e) {
                     System.exit(0);
                     return;
                 } catch (EndOfFileException e) {
                     return;
+                } catch (RuntimeException e) {
+                    // The terminal is closed underneath us during shutdown.
+                    if (!running) return;
+                    LOGGER.error("Failed to handle console input.", e);
                 }
             }
         }, "CommandLibrary");
@@ -60,11 +80,12 @@ public class MinestomTerminal {
     @ApiStatus.Internal
     public static void stop() {
         running = false;
-        if (terminal != null) {
+        final Terminal current = terminal;
+        if (current != null) {
             try {
-                terminal.close();
+                current.close();
             } catch (IOException e) {
-                e.printStackTrace();
+                LOGGER.error("Failed to close console terminal.", e);
             }
             reader = null;
         }
