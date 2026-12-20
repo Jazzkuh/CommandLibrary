@@ -3,15 +3,19 @@ package com.jazzkuh.commandlib.common.resolvers;
 import com.jazzkuh.commandlib.common.resolvers.context.*;
 import lombok.experimental.UtilityClass;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @UtilityClass
 public class Resolvers {
     private static final Map<Class<?>, ContextResolver<?>> contextResolvers = new HashMap<>();
     private static final Map<Class<?>, CompletionResolver<?>> completionResolvers = new HashMap<>();
     private static final Map<String, CompletionResolver<?>> completionStrings = new HashMap<>();
+    private static final Map<Class<?>, CompletionResolver<?>> completionClasses = new ConcurrentHashMap<>();
 
     static {
         contextResolvers.put(String.class, new StringResolver());
@@ -62,5 +66,35 @@ public class Resolvers {
     public static <T> CompletionResolver<T> completion(String name) {
         name = name.startsWith("@") ? name.substring(1) : name;
         return (CompletionResolver<T>) completionStrings.get(name);
+    }
+
+    /**
+     * Hands over the instance that {@link com.jazzkuh.commandlib.common.annotations.SuggestWith} uses for the
+     * resolver's class, for a resolver that can't be made through a no-argument constructor.
+     */
+    public static void provide(CompletionResolver<?> resolver) {
+        completionClasses.put(resolver.getClass(), resolver);
+    }
+
+    /**
+     * @return the instance handed to {@link #provide} for this class, or a new one made once through its
+     * no-argument constructor
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> CompletionResolver<T> completionOf(Class<?> resolverClass) {
+        return (CompletionResolver<T>) completionClasses.computeIfAbsent(resolverClass, Resolvers::instantiate);
+    }
+
+    private static CompletionResolver<?> instantiate(Class<?> resolverClass) {
+        try {
+            Constructor<?> constructor = resolverClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+
+            return (CompletionResolver<?>) constructor.newInstance();
+        } catch (NoSuchMethodException exception) {
+            throw new IllegalStateException(resolverClass.getName() + " has no no-argument constructor, hand an instance to Resolvers.provide first", exception);
+        } catch (InstantiationException | IllegalAccessException | InvocationTargetException exception) {
+            throw new IllegalStateException("Unable to create " + resolverClass.getName(), exception);
+        }
     }
 }

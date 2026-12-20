@@ -4,8 +4,6 @@ import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.*;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
-import com.jazzkuh.commandlib.common.annotations.Main;
-import com.jazzkuh.commandlib.common.annotations.Subcommand;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
@@ -16,6 +14,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandMap;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.SimpleCommandMap;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
@@ -25,7 +24,9 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public class AnnotationCommand extends Command implements AnnotationCommandImpl {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
@@ -34,13 +35,28 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     protected final String commandName;
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
+    protected final List<String> rootAliases = new ArrayList<>();
+    protected Object handler = this;
 
     public AnnotationCommand(String commandName) {
         super(commandName);
 
         this.commandName = commandName;
         this.setName(commandName);
-        this.init();
+        this.init(CommandRoot.of(this, commandName));
+    }
+
+    /**
+     * Makes the command for one root of a handler, which may be any object; see
+     * {@link SpigotCommandLoader#register(JavaPlugin, Object)}.
+     */
+    public AnnotationCommand(CommandRoot root) {
+        super(root.name());
+
+        this.commandName = root.name();
+        this.handler = root.handler();
+        this.setName(this.commandName);
+        this.init(root);
     }
 
     public AnnotationCommand() {
@@ -49,15 +65,26 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             throw new IllegalArgumentException("AnnotationCommand needs to have a @Command annotation!");
         }
 
-        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
+        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value()[0];
         this.setName(this.commandName);
-        this.init();
+        this.init(CommandRoot.of(this, this.commandName));
     }
 
-    private void init() {
-        this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
+    private void init(CommandRoot root) {
+        this.mainCommands.addAll(root.mainCommands());
+        this.subCommands.addAll(root.subCommands());
+        this.rootAliases.addAll(root.rootAliases());
+    }
 
-        this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
+    /**
+     * @return the object whose methods this command runs: the command itself, or the handler it was made for
+     */
+    public Object getHandler() {
+        return this.handler;
+    }
+
+    private static Predicate<String> permissions(CommandSender sender) {
+        return permission -> SpigotCommandLoader.hasPermission(sender, permission);
     }
 
     @Override
@@ -114,18 +141,18 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     }
 
     private boolean showsUsageInstead(CommandSender sender) {
-        return !AnnotationCommandParser.permitted(this.mainCommands.get(0), this.mainCommands, sender::hasPermission)
-                && AnnotationCommandParser.anyPermitted(this.mainCommands, this.subCommands, sender::hasPermission);
+        return !AnnotationCommandParser.permitted(this.mainCommands.get(0), this.mainCommands, permissions(sender))
+                && AnnotationCommandParser.anyPermitted(this.mainCommands, this.subCommands, permissions(sender));
     }
 
     private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args) {
-        if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, sender::hasPermission)) {
+        if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, permissions(sender))) {
             PermissionException permissionException = new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
             send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(permissionException, permissionException.getMessage()));
             return;
         }
 
-        AnnotationCommandExecutor<CommandSender> commandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
+        AnnotationCommandExecutor<CommandSender> commandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handler);
         AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
 
         try {
@@ -144,8 +171,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
 
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
-            if (mainCommand.getPermission() == null || sender.hasPermission(mainCommand.getPermission())) {
-                AnnotationCommandExecutor<CommandSender> mainCommandExecutor = new AnnotationCommandExecutor<>(mainCommand, this);
+            if (mainCommand.getPermission() == null || SpigotCommandLoader.hasPermission(sender, mainCommand.getPermission())) {
+                AnnotationCommandExecutor<CommandSender> mainCommandExecutor = new AnnotationCommandExecutor<>(mainCommand, this.handler);
                 options.addAll(mainCommandExecutor.complete(commandSender, args));
             }
         }
@@ -155,13 +182,13 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         String partial = args[index];
 
         for (AnnotationSubCommand subCommand : this.subCommands) {
-            if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, sender::hasPermission)) continue;
+            if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, permissions(sender))) continue;
             for (String label : subCommand.labels()) {
                 String[] name = AnnotationCommandParser.tokens(label);
 
                 if (name.length <= index && prefixMatches(args, name, name.length)) {
                     String[] effectiveArgs = name.length > 1 ? collapse(args, name.length, subCommand.getName()) : args;
-                    AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this);
+                    AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handler);
                     options.addAll(subCommandExecutor.complete(commandSender, effectiveArgs));
                 } else if (name.length > index && prefixMatches(args, name, index)
                         && startsWithIgnoreCase(name[index], partial) && subCommand.visibleLabels().contains(label)) {
@@ -202,7 +229,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
     public void register(JavaPlugin plugin) {
         try {
-            List<String> allAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
+            List<String> allAliases = new ArrayList<>(this.rootAliases);
             List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
             List<String> registeredAliases = new ArrayList<>(allAliases);
             registeredAliases.addAll(hiddenAliases);
@@ -212,7 +239,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
                     this.mainCommands.stream().allMatch(cmd -> cmd.getPermission() != null)
                     && this.subCommands.stream().allMatch(cmd -> cmd.getPermission() == null);
 
-            if (allMainCommandsHavePermissions) {
+            if (allMainCommandsHavePermissions && SpigotCommandLoader.usesBukkitPermissions()) {
                 this.setPermission(this.mainCommands.get(0).getPermission());
                 String message = CommandMessages.get(CommandMessage.NO_PERMISSION);
                 FormattingProvider provider = SpigotCommandLoader.getFormattingProvider();
@@ -246,8 +273,32 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         }
     }
 
+    /**
+     * Removes this command from the server's command map, under its name, its aliases and the plugin's prefix.
+     */
+    public void unregister(JavaPlugin plugin) {
+        try {
+            Field bukkitCommandMap = Bukkit.getServer().getClass().getDeclaredField("commandMap");
+            bukkitCommandMap.setAccessible(true);
+
+            CommandMap commandMap = (CommandMap) bukkitCommandMap.get(Bukkit.getServer());
+            Field knownCommands = SimpleCommandMap.class.getDeclaredField("knownCommands");
+            knownCommands.setAccessible(true);
+
+            Map<?, ?> known = (Map<?, ?>) knownCommands.get(commandMap);
+            known.values().removeIf(command -> command == this);
+            this.unregister(commandMap);
+
+            if (SpigotCommandLoader.isDebug()) {
+                plugin.getLogger().info("Unregistered command: " + this.getCommandName());
+            }
+        } catch (Exception exception) {
+            plugin.getLogger().severe("Unable to unregister command: " + this.getCommandName());
+        }
+    }
+
     protected void formatUsage(CommandSender sender) {
-        List<String> usageMessages = AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, sender::hasPermission);
+        List<String> usageMessages = AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, permissions(sender));
         FormattingProvider.usage(SpigotCommandLoader.getFormattingProvider(), usageMessages).forEach(component -> send(sender, component));
     }
 

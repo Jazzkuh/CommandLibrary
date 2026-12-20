@@ -4,8 +4,7 @@ import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
-import com.jazzkuh.commandlib.common.annotations.Main;
-import com.jazzkuh.commandlib.common.annotations.Subcommand;
+import com.jazzkuh.commandlib.common.CommandRoot;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierPlatform;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierTreeBuilder;
 import com.jazzkuh.commandlib.common.brigadier.HiddenAliases;
@@ -15,6 +14,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import com.jazzkuh.commandlib.spigot.SpigotCommandLoader;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -35,7 +35,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
             @Override
             public boolean hasPermission(CommandSourceStack source, String permission) {
-                return source.getSender().hasPermission(permission);
+                return SpigotCommandLoader.hasPermission(source.getSender(), permission);
             }
 
             @Override
@@ -70,10 +70,11 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     protected final String commandName;
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
+    protected CommandRoot root;
 
     public AnnotationCommand(String commandName) {
         this.commandName = commandName;
-        this.init();
+        this.init(CommandRoot.of(this, commandName));
     }
 
     public AnnotationCommand() {
@@ -81,13 +82,30 @@ public class AnnotationCommand implements AnnotationCommandImpl {
             throw new IllegalArgumentException("AnnotationCommand needs to have a @Command annotation!");
         }
 
-        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
-        this.init();
+        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value()[0];
+        this.init(CommandRoot.of(this, this.commandName));
     }
 
-    private void init() {
-        this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
-        this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
+    /**
+     * Makes the command for one root of a handler, which may be any object; see
+     * {@link PaperCommandLoader#register}.
+     */
+    public AnnotationCommand(CommandRoot root) {
+        this.commandName = root.name();
+        this.init(root);
+    }
+
+    private void init(CommandRoot root) {
+        this.root = root;
+        this.mainCommands.addAll(root.mainCommands());
+        this.subCommands.addAll(root.subCommands());
+    }
+
+    /**
+     * @return the object whose methods this command runs: the command itself, or the handler it was made for
+     */
+    public Object getHandler() {
+        return this.root.handler();
     }
 
     @Override
@@ -96,7 +114,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     public void register(JavaPlugin plugin) {
-        List<String> visibleAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
+        List<String> visibleAliases = this.root.rootAliases();
         List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
         List<String> allAliases = new ArrayList<>(visibleAliases);
         allAliases.addAll(hiddenAliases);
@@ -106,7 +124,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         if (hides) HiddenAliasListener.listen(plugin);
 
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this, this.mainCommands, this.subCommands), description, allAliases);
+            Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this.root), description, allAliases);
             if (hides) {
                 Set<String> hiddenLabels = registered.stream().filter(label -> hiddenAliases.contains(label.substring(label.indexOf(':') + 1))).collect(Collectors.toSet());
                 Set<String> rootLabels = registered.stream().filter(label -> !hiddenLabels.contains(label)).collect(Collectors.toSet());
@@ -126,7 +144,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     protected void formatUsage(CommandSender sender) {
-        sendUsage(sender, AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, sender::hasPermission));
+        sendUsage(sender, AnnotationCommandParser.usageLines(this.getCommandName(), this.mainCommands, this.subCommands, permission -> SpigotCommandLoader.hasPermission(sender, permission)));
     }
 
     private static void sendUsage(CommandSender sender, List<String> usageMessages) {

@@ -74,7 +74,37 @@ public class AnnotationCommandExecutorTest {
 
     @Test
     public void usageLinesFilterPermissions() {
-        assertEquals(List.of("/test <amount> <unit> - No description provided", "/test boom - No description provided"),
+        assertEquals(List.of("/test <amount> [unit] - No description provided", "/test boom - No description provided"),
                 AnnotationCommandParser.usageLines("test", mains, subs, perm -> false).stream().sorted().toList());
+    }
+
+    public static class Handler {
+
+        @com.jazzkuh.commandlib.common.annotations.Command("kick")
+        public void kick(String sender, String target, java.util.Optional<Integer> minutes, @Switch(shorthand = 's') boolean silent) {
+            last = new Object[]{sender, target, minutes, silent};
+        }
+
+        @com.jazzkuh.commandlib.common.annotations.Command("mod note")
+        public void note(String sender, String target, @Greedy String text) {
+            last = new Object[]{sender, target, text};
+        }
+    }
+
+    @Test
+    public void splitArgumentsReachHandlerMethods() throws CommandException {
+        Handler handler = new Handler();
+        List<CommandRoot> roots = CommandRoot.of(handler);
+        AnnotationSubCommand kick = roots.stream().filter(root -> root.name().equals("kick")).findFirst().orElseThrow().mainCommands().getFirst();
+        AnnotationSubCommand note = roots.stream().filter(root -> root.name().equals("mod")).findFirst().orElseThrow().subCommands().getFirst();
+        AnnotationCommandExecutor<String> kicker = new AnnotationCommandExecutor<>(kick, handler);
+
+        kicker.execute(new AnnotationCommandSender<>("bob"), new String[]{"-s", "steve", "10"});
+        assertArrayEquals(new Object[]{"bob", "steve", java.util.Optional.of(10), true}, last);
+
+        new AnnotationCommandExecutor<String>(note, handler).execute(new AnnotationCommandSender<>("bob"), new String[]{"note", "steve", "said", "\"hi\""});
+        assertArrayEquals(new Object[]{"bob", "steve", "said \"hi\""}, last);
+
+        assertEquals(List.of("--silent"), kicker.complete(new AnnotationCommandSender<>("bob"), new String[]{"steve", "-"}));
     }
 }
