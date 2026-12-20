@@ -22,7 +22,7 @@ import java.util.logging.Logger;
 
 public class AnnotationCommand implements AnnotationCommandImpl {
     private static final Logger LOGGER = Logger.getLogger("CommandLibrary");
-    private static final BrigadierPlatform<CommandSource> PLATFORM = new BrigadierPlatform<>() {
+    private final BrigadierPlatform<CommandSource> platform = new BrigadierPlatform<>() {
         @Override
         public Object unwrap(CommandSource source) {
             return source;
@@ -40,7 +40,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
         @Override
         public void sendUsage(CommandSource source, List<String> lines) {
-            AnnotationCommand.sendUsage(source, lines);
+            AnnotationCommand.this.formatUsage(source);
         }
 
         @Override
@@ -96,7 +96,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         List<String> allAliases = new ArrayList<>(visibleAliases);
         allAliases.addAll(hiddenAliases);
 
-        BrigadierCommand command = new BrigadierCommand(new BrigadierTreeBuilder<>(PLATFORM).build(this.root));
+        BrigadierCommand command = new BrigadierCommand(new BrigadierTreeBuilder<>(this.platform).build(this.root));
         CommandMeta meta = commandManager.metaBuilder(command).aliases(allAliases.toArray(new String[0])).build();
         commandManager.register(meta, command);
 
