@@ -4,8 +4,7 @@ import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
-import com.jazzkuh.commandlib.common.annotations.Main;
-import com.jazzkuh.commandlib.common.annotations.Subcommand;
+import com.jazzkuh.commandlib.common.CommandRoot;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierPlatform;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierTreeBuilder;
 import com.jazzkuh.commandlib.common.exception.CommandException;
@@ -47,18 +46,29 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         }
 
         @Override
+        public boolean isDebug() {
+            return NeoForgeCommandLoader.isDebug();
+        }
+
+        @Override
         public void sendUsage(CommandSourceStack source, List<String> lines) {
             AnnotationCommand.sendUsage(source, lines);
+        }
+
+        @Override
+        public void sendResponse(CommandSourceStack source, net.kyori.adventure.text.Component component) {
+            source.sendSystemMessage(toMinecraft(source, component));
         }
     };
 
     protected final String commandName;
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
+    protected CommandRoot root;
 
     public AnnotationCommand(String commandName) {
         this.commandName = commandName;
-        this.init();
+        this.init(CommandRoot.of(this, commandName));
     }
 
     public AnnotationCommand() {
@@ -67,12 +77,29 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         }
 
         this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
-        this.init();
+        this.init(CommandRoot.of(this, this.commandName));
     }
 
-    private void init() {
-        this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
-        this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
+    /**
+     * Makes the command for one root of a handler, which may be any object; see
+     * {@link NeoForgeCommandLoader#register}.
+     */
+    public AnnotationCommand(CommandRoot root) {
+        this.commandName = root.name();
+        this.init(root);
+    }
+
+    private void init(CommandRoot root) {
+        this.root = root;
+        this.mainCommands.addAll(root.mainCommands());
+        this.subCommands.addAll(root.subCommands());
+    }
+
+    /**
+     * @return the object whose methods this command runs: the command itself, or the handler it was made for
+     */
+    public Object getHandler() {
+        return this.root.handler();
     }
 
     @Override
@@ -81,11 +108,8 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     public void register() {
-        List<String> allAliases = new ArrayList<>();
-        for (AnnotationSubCommand mainCommand : this.mainCommands) {
-            allAliases.addAll(mainCommand.getAliases());
-            allAliases.addAll(mainCommand.getHiddenAliases());
-        }
+        List<String> allAliases = new ArrayList<>(this.root.rootAliases());
+        allAliases.addAll(AnnotationCommandParser.hiddenRootAliases(this.mainCommands));
         Stream.concat(this.mainCommands.stream(), this.subCommands.stream())
                 .map(AnnotationSubCommand::getPermission)
                 .filter(Objects::nonNull)
@@ -93,7 +117,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, event -> {
             CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
-            LiteralCommandNode<CommandSourceStack> node = new BrigadierTreeBuilder<>(PLATFORM).build(this, this.mainCommands, this.subCommands);
+            LiteralCommandNode<CommandSourceStack> node = new BrigadierTreeBuilder<>(PLATFORM).build(this.root);
             dispatcher.getRoot().addChild(node);
             for (String alias : allAliases) {
                 dispatcher.register(Commands.literal(alias).requires(node.getRequirement()).executes(node.getCommand()).redirect(node));

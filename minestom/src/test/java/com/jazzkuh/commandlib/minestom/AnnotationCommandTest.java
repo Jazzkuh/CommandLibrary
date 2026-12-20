@@ -10,7 +10,10 @@ import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.builder.arguments.ArgumentLiteral;
 import net.minestom.server.command.builder.arguments.ArgumentWord;
 import net.minestom.server.command.builder.arguments.number.ArgumentInteger;
+import net.minestom.server.command.builder.suggestion.Suggestion;
+import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.entity.Player;
+import net.minestom.server.listener.TabCompleteListener;
 import net.minestom.server.tag.TagHandler;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeAll;
@@ -87,8 +90,27 @@ public class AnnotationCommandTest {
         }
     }
 
+    public static class Moderation {
+
+        @com.jazzkuh.commandlib.common.annotations.Command("kick")
+        public void kick(CommandSender sender, String target, @Switch(shorthand = 's') boolean silent, @Flag java.util.Optional<String> reason) {
+            last = Arrays.asList("kick", target, silent, reason);
+        }
+
+        @com.jazzkuh.commandlib.common.annotations.Command("whois")
+        public String whois(CommandSender sender, @Default("Notch") String name) {
+            return name + " is online";
+        }
+
+        @com.jazzkuh.commandlib.common.annotations.Command(value = "speed", aliases = {"sp"})
+        public void speed(CommandSender sender, @Range(min = 1, max = 10) java.util.Optional<Integer> speed) {
+            last = Arrays.asList("speed", speed);
+        }
+    }
+
     private static CommandManager commands;
     private static TestCommand command;
+    private static List<AnnotationCommand> moderation;
     private FakeSender sender;
 
     @BeforeAll
@@ -99,6 +121,7 @@ public class AnnotationCommandTest {
         commands = MinecraftServer.getCommandManager();
         command = new TestCommand();
         command.register(commands);
+        moderation = MinestomCommandLoader.register(commands, new Moderation());
     }
 
     @BeforeEach
@@ -164,5 +187,50 @@ public class AnnotationCommandTest {
         assertTrue(children.contains(ArgumentInteger.class), children.toString());
         assertTrue(children.contains(ArgumentWord.class), children.toString());
         assertTrue(children.contains(ArgumentLiteral.class), children.toString());
+    }
+
+    @Test
+    public void handlersRegisterEveryRoot() {
+        commands.execute(sender, "kick steve");
+        assertEquals(Arrays.asList("kick", "steve", false, java.util.Optional.empty()), last);
+
+        commands.execute(sender, "kick steve --reason spam -s");
+        assertEquals(Arrays.asList("kick", "steve", true, java.util.Optional.of("spam")), last);
+
+        commands.execute(sender, "sp 3");
+        assertEquals(Arrays.asList("speed", java.util.Optional.of(3)), last);
+
+        commands.execute(sender, "speed");
+        assertEquals(Arrays.asList("speed", java.util.Optional.empty()), last);
+    }
+
+    @Test
+    public void suggestsSwitchesAndFlags() {
+        Suggestion suggestion = TabCompleteListener.getSuggestion(sender, "/kick steve --r");
+
+        assertNotNull(suggestion);
+        assertEquals(List.of("--reason"), suggestion.getEntries().stream().map(SuggestionEntry::getEntry).toList());
+    }
+
+    @Test
+    public void commandsCanBeUnregistered() {
+        AnnotationCommand temporary = MinestomCommandLoader.register(commands, new Object() {
+            @com.jazzkuh.commandlib.common.annotations.Command("temporary")
+            public void run(CommandSender sender) {
+                last = List.of("temporary");
+            }
+        }).getFirst();
+
+        assertTrue(commands.commandExists("temporary"));
+        temporary.unregister(commands);
+        assertFalse(commands.commandExists("temporary"));
+    }
+
+    @Test
+    public void returnValuesAreSent() {
+        commands.execute(sender, "whois");
+        commands.execute(sender, "whois jeb_");
+
+        assertEquals(List.of("Notch is online", "jeb_ is online"), sender.out);
     }
 }

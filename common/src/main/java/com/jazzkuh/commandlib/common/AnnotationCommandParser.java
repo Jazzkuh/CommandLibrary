@@ -3,6 +3,7 @@ package com.jazzkuh.commandlib.common;
 import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.annotations.*;
+import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -40,7 +41,7 @@ public class AnnotationCommandParser {
 
     public static boolean permitted(AnnotationSubCommand command, List<AnnotationSubCommand> mainCommands, Predicate<String> hasPermission) {
         if (command.getPermission() != null) return hasPermission.test(command.getPermission());
-        if (command.getMethod().isAnnotationPresent(Main.class)) return true;
+        if (command.isMain()) return true;
         return anyMainPermitted(mainCommands, hasPermission);
     }
 
@@ -80,16 +81,67 @@ public class AnnotationCommandParser {
     }
 
     public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands) {
-        List<String> arguments = mainCommands.stream()
-                .map(main -> main.getMethod().getParameters())
-                .filter(parameters -> parameters.length > 1 && !LITERAL_SAFE.contains(parameters[1].getType()))
-                .map(parameters -> "<" + parameters[1].getName() + ">")
-                .distinct().toList();
+        return ambiguityWarning(commandName, mainCommands, subCommands, true);
+    }
+
+    /**
+     * Warns when a subcommand's name can be typed as the first argument of a main command, which then never
+     * reaches it. A clash with a fixed value the argument accepts, such as an enum constant or a
+     * {@link Completion} value, is always reported. A merely possible one, such as a player who could be called
+     * {@code here}, only with {@code possible}, which platforms pass in debug mode.
+     *
+     * @return the warning, or {@code null} when there is nothing to report
+     */
+    public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands, boolean possible) {
         List<String> literals = subCommands.stream().flatMap(sub -> sub.labels().stream()).map(label -> tokens(label)[0]).distinct().toList();
+        List<String> arguments = new ArrayList<>();
+        List<String> clashes = new ArrayList<>();
+
+        for (AnnotationSubCommand main : mainCommands) {
+            Parameter parameter = firstArgument(main);
+
+            if (parameter == null || LITERAL_SAFE.contains(CommandParameters.type(parameter))) continue;
+
+            List<String> fixed = fixedValues(parameter);
+            List<String> clashing = literals.stream().filter(literal -> fixed.stream().anyMatch(literal::equalsIgnoreCase)).toList();
+
+            if (!clashing.isEmpty() || (fixed.isEmpty() && possible)) {
+                arguments.add("<" + parameter.getName() + ">");
+                clashes.addAll(clashing.isEmpty() ? literals : clashing);
+            }
+        }
+
         if (arguments.isEmpty() || literals.isEmpty()) return null;
 
-        return "Ambiguous command /" + commandName + ": the subcommands " + String.join(", ", literals) + " take precedence over the @Main argument "
-                + String.join(", ", arguments) + ", so a value spelled exactly like one of them can never reach @Main.";
+        return "Ambiguous command /" + commandName + ": the subcommands " + String.join(", ", clashes.stream().distinct().toList())
+                + " take precedence over the @Main argument " + String.join(", ", arguments.stream().distinct().toList())
+                + ", so a value spelled exactly like one of them can never reach @Main.";
+    }
+
+    /**
+     * @return the values an argument can only take, from its enum constants or inline {@link Completion} values,
+     * or none when it is open-ended
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static List<String> fixedValues(Parameter parameter) {
+        Class<?> type = CommandParameters.type(parameter);
+
+        if (type.isEnum()) {
+            return Arrays.stream(((Class<? extends Enum>) type).getEnumConstants()).map(Enum::name).toList();
+        }
+
+        Completion completion = parameter.getAnnotation(Completion.class);
+
+        return completion == null ? List.of() : Resolvers.inlineValues(completion);
+    }
+
+    /**
+     * @return the first parameter typed in order after the command, or {@code null} when it takes none
+     */
+    public static Parameter firstArgument(AnnotationSubCommand command) {
+        List<Integer> positional = CommandParameters.positional(command.getMethod());
+
+        return positional.isEmpty() ? null : command.getMethod().getParameters()[positional.get(0)];
     }
 
     public static String[] tokens(String label) {
@@ -102,42 +154,47 @@ public class AnnotationCommandParser {
 
     public static AnnotationSubCommand parse(AnnotationCommandImpl baseCommand, Method method) {
         String name = null;
+
+        if (method.isAnnotationPresent(Main.class)) name = baseCommand.getCommandName();
+        else if (method.isAnnotationPresent(Subcommand.class)) name = method.getAnnotation(Subcommand.class).value();
+
+        return parse(name, method, method.isAnnotationPresent(Main.class));
+    }
+
+    /**
+     * Reads one command method as the command or subcommand called {@code name}: the root's own name for a main
+     * command, the words after the root for a subcommand.
+     */
+    public static AnnotationSubCommand parse(String name, Method method, boolean main) {
         List<String> aliases = new ArrayList<>();
         List<String> hiddenAliases = new ArrayList<>();
         String permission = null;
         String description = CommandMessages.get(CommandMessage.DEFAULT_DESCRIPTION);
-        String usage = "";
+        String usage;
 
-        if (method.isAnnotationPresent(Main.class)) name = baseCommand.getCommandName();
-        else if (method.isAnnotationPresent(Subcommand.class)) name = method.getAnnotation(Subcommand.class).value();
+        CommandParameters.validate(method);
 
         if (method.isAnnotationPresent(Alias.class)) aliases = split(method.getAnnotation(Alias.class).value());
         if (method.isAnnotationPresent(HiddenAlias.class)) hiddenAliases = split(method.getAnnotation(HiddenAlias.class).value());
 
         if (method.isAnnotationPresent(Description.class)) description = method.getAnnotation(Description.class).value();
         if (method.isAnnotationPresent(Permission.class)) permission = method.getAnnotation(Permission.class).value();
-        if (method.isAnnotationPresent(Usage.class)) usage = method.getAnnotation(Usage.class).value();
 
-        List<Parameter> parameters = Arrays.stream(method.getParameters()).toList();
-        if (!method.isAnnotationPresent(Usage.class)) {
-            StringBuilder paramUsage = new StringBuilder();
-            for (int i = 1; i < parameters.size(); i++) {
-                Parameter parameter = parameters.get(i);
-                paramUsage.append("<").append(parameter.getName());
-                if (parameter.getType().isArray()) {
-                    paramUsage.append("...");
-                }
-                paramUsage.append(">");
+        if (method.isAnnotationPresent(Usage.class)) {
+            usage = method.getAnnotation(Usage.class).value();
+        } else {
+            List<String> parts = new ArrayList<>();
+            Parameter[] parameters = method.getParameters();
 
-                if (i != parameters.size() - 1) {
-                    paramUsage.append(" ");
-                }
+            for (int i = 1; i < parameters.length; i++) {
+                parts.add(CommandParameters.usage(parameters[i]));
             }
 
-            usage = paramUsage.toString();
+            usage = String.join(" ", parts);
         }
+
         usage = !usage.isEmpty() ? " " + usage : "";
-        return new AnnotationSubCommand(name, usage, aliases, hiddenAliases, description, permission, method);
+        return new AnnotationSubCommand(name, usage, aliases, hiddenAliases, description, permission, method, main);
     }
 
     private static List<String> split(String value) {

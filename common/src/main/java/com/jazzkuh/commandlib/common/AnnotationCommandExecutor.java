@@ -1,53 +1,82 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.annotations.Async;
+import com.jazzkuh.commandlib.common.annotations.Completion;
+import com.jazzkuh.commandlib.common.annotations.Range;
+import com.jazzkuh.commandlib.common.annotations.SuggestWith;
 import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
-import com.jazzkuh.commandlib.common.annotations.Completion;
-import com.jazzkuh.commandlib.common.annotations.Greedy;
-import com.jazzkuh.commandlib.common.annotations.Main;
-import com.jazzkuh.commandlib.common.annotations.Optional;
-import com.jazzkuh.commandlib.common.annotations.Range;
-import com.jazzkuh.commandlib.common.exception.*;
+import com.jazzkuh.commandlib.common.exception.CommandException;
+import com.jazzkuh.commandlib.common.exception.ContextResolverException;
+import com.jazzkuh.commandlib.common.exception.CommandErrors;
+import com.jazzkuh.commandlib.common.exception.ParameterException;
+import com.jazzkuh.commandlib.common.exception.PermissionException;
 import com.jazzkuh.commandlib.common.resolvers.CompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.ContextResolver;
+import com.jazzkuh.commandlib.common.resolvers.ContextualCompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.Resolvers;
+import com.jazzkuh.commandlib.common.resolvers.SuggestionContext;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.*;
-import java.util.stream.StreamSupport;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
-public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, AnnotationCommandImpl annotationCommand) {
+/**
+ * Runs one command method: resolves the typed words into its parameters and invokes it on its handler, the
+ * object that declares it.
+ */
+public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Object handler) {
+    public AnnotationCommandExecutor(AnnotationSubCommand subCommand, AnnotationCommandImpl annotationCommand) {
+        this(subCommand, (Object) annotationCommand);
+    }
+
+    /**
+     * @return the handler when it is an {@link AnnotationCommandImpl}, as before handlers could be any object
+     */
+    public AnnotationCommandImpl annotationCommand() {
+        return this.handler instanceof AnnotationCommandImpl command ? command : null;
+    }
+
     public Object[] resolve(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
         Method method = this.subCommand.getMethod();
         Parameter[] parameters = method.getParameters();
-        int offset = method.isAnnotationPresent(Main.class) ? 1 : 0;
 
-        long required = Arrays.stream(parameters).filter(parameter -> !parameter.isAnnotationPresent(Optional.class)).count();
-        if (args.length < required - offset) throw new ArgumentException();
-        if (!parameters[0].getType().isInstance(sender.getSender())) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
+        Object adapted = AnnotationCommandExecutor.sender(parameters[0], sender.getSender());
+
+        AnnotationCommandExecutor.requireResolvers(parameters);
 
         Object[] resolvedParameters = new Object[parameters.length];
-        resolvedParameters[0] = sender.getSender();
+        resolvedParameters[0] = adapted;
 
+        CommandInput.resolve(method, CommandParameters.positional(method), CommandInput.of(this.words(args)), resolvedParameters);
+
+        return resolvedParameters;
+    }
+
+    /**
+     * @return the typed words that belong to the method's parameters, after the subcommand's name
+     */
+    private List<String> words(String[] args) {
+        int start = Math.min(this.subCommand.isMain() ? 0 : 1, args.length);
+
+        return Arrays.asList(args).subList(start, args.length);
+    }
+
+    private static void requireResolvers(Parameter[] parameters) throws ContextResolverException {
         for (int i = 1; i < parameters.length; i++) {
-            Parameter parameter = parameters[i];
-            Class<?> paramClass = parameter.getType();
-            if (Resolvers.context(paramClass) == null && !paramClass.isEnum()) throw new ContextResolverException(paramClass.getName());
+            Class<?> type = CommandParameters.type(parameters[i]);
+            Class<?> element = type.isArray() ? type.getComponentType() : type;
 
-            int argumentIndex = i - offset;
-            if (args.length <= argumentIndex && parameter.isAnnotationPresent(Optional.class)) continue;
-
-            if (parameter.isAnnotationPresent(Greedy.class) && paramClass == String.class) {
-                resolvedParameters[i] = String.join(" ", Arrays.copyOfRange(args, argumentIndex, args.length));
-                continue;
+            if (!CommandParameters.isSwitch(parameters[i]) && Resolvers.context(element) == null && !element.isEnum()) {
+                throw new ContextResolverException(element.getName());
             }
 
-            resolvedParameters[i] = resolveSingle(paramClass, args[argumentIndex]);
-            checkRange(parameter, resolvedParameters[i]);
         }
-        return resolvedParameters;
     }
 
     public static void checkRange(Parameter parameter, Object value) throws ParameterException {
@@ -63,22 +92,70 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
         return bound == Math.rint(bound) && Math.abs(bound) < 1e15 ? String.valueOf((long) bound) : String.valueOf(bound);
     }
 
-    public void invoke(Object[] resolvedParameters) throws CommandException {
+    /**
+     * @return the sender as the method's first parameter takes it, made by a sender resolver when needed
+     * @throws PermissionException when this sender can't run the method
+     */
+    public static Object sender(Parameter first, Object sender) throws CommandException {
+        Object adapted = Resolvers.sender(first.getType(), sender);
+
+        if (adapted == null) {
+            throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, first.getType().getSimpleName()));
+        }
+
+        return adapted;
+    }
+
+    /**
+     * Runs the method, after its {@link com.jazzkuh.commandlib.common.annotations.Cooldown}. An
+     * {@link Async} method runs on {@link CommandResponses#getAsyncExecutor()} and gives a
+     * {@link CompletableFuture} of its result.
+     *
+     * @return what the method returned, for {@link CommandResponses#deliver}
+     */
+    public Object invokeForResult(Object[] resolvedParameters) throws CommandException {
+        Method method = this.subCommand.getMethod();
+
+        CommandCooldowns.check(method, resolvedParameters[0]);
+
+        if (!method.isAnnotationPresent(Async.class)) {
+            return this.call(resolvedParameters);
+        }
+
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return this.call(resolvedParameters);
+            } catch (CommandException exception) {
+                throw new CompletionException(exception);
+            }
+        }, CommandResponses.getAsyncExecutor());
+    }
+
+    private Object call(Object[] resolvedParameters) throws CommandException {
         try {
             Method method = this.subCommand.getMethod();
             method.setAccessible(true);
-            method.invoke(this.annotationCommand, resolvedParameters);
+            return method.invoke(this.handler, resolvedParameters);
         } catch (InvocationTargetException exception) {
-            exception.getCause().printStackTrace();
-            throw new ErrorException(exception.getCause().getMessage());
+            throw CommandErrors.of(exception.getCause());
         } catch (Exception exception) {
-            exception.printStackTrace();
-            throw new ErrorException(exception.getMessage());
+            throw CommandErrors.of(exception);
         }
     }
 
+    /**
+     * Runs the method and drops what it returns; {@link #invokeForResult} gives it.
+     */
+    public void invoke(Object[] resolvedParameters) throws CommandException {
+        this.invokeForResult(resolvedParameters);
+    }
+
+    public Object executeForResult(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        return this.invokeForResult(this.resolve(sender, args));
+    }
+
     public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
-        this.invoke(this.resolve(sender, args));
+        this.executeForResult(sender, args);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -98,74 +175,56 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Anno
         }
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    /**
+     * @return every value to suggest for the parameter, from its {@link SuggestWith} resolver, its {@link Completion}
+     * values or completion, the resolver of its type, or its enum constants, in that order
+     */
     public static List<String> completions(Parameter parameter, Object sender, String arg) {
-        Completion completion = parameter.getAnnotation(Completion.class);
-        CompletionResolver<Object> resolver = completion != null ? Resolvers.completion(completion.value()) : null;
-        if (resolver == null) resolver = Resolvers.completion(parameter.getType());
-        if (resolver != null) return resolver.resolve(new AnnotationCommandSender<>(sender), arg);
+        return AnnotationCommandExecutor.completions(parameter, sender, arg, new SuggestionContext(sender, Map.of()));
+    }
 
-        Class<?> type = parameter.getType();
-        if (type.isEnum()) {
-            return Arrays.stream(((Class<? extends Enum>) type).getEnumConstants()).map(value -> value.toString().toLowerCase()).toList();
+    /**
+     * Like {@link #completions(Parameter, Object, String)}, where a {@link ContextualCompletionResolver} also sees
+     * the arguments typed before.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<String> completions(Parameter parameter, Object sender, String arg, SuggestionContext context) {
+        SuggestWith suggestWith = parameter.getAnnotation(SuggestWith.class);
+        Completion completion = parameter.getAnnotation(Completion.class);
+        Class<?> type = CommandParameters.type(parameter);
+        Class<?> element = type.isArray() ? type.getComponentType() : type;
+        CompletionResolver<Object> resolver = null;
+
+        if (suggestWith != null) resolver = Resolvers.completionOf(suggestWith.value());
+        if (resolver == null && completion != null) resolver = Resolvers.completion(completion);
+        if (resolver == null) resolver = Resolvers.completion(element);
+
+        if (resolver != null) {
+            AnnotationCommandSender<Object> wrapped = new AnnotationCommandSender<>(sender);
+            List<String> resolved = resolver instanceof ContextualCompletionResolver<Object> contextual ? contextual.resolve(wrapped, arg, context) : resolver.resolve(wrapped, arg);
+
+            return resolved == null ? List.of() : resolved;
+        }
+
+        if (element.isEnum()) {
+            return Arrays.stream(((Class<? extends Enum>) element).getEnumConstants()).map(value -> value.toString().toLowerCase()).toList();
         }
         return List.of();
     }
 
+    /**
+     * @return what to suggest for the last of the typed words, which start with the subcommand's name
+     */
     public List<String> complete(AnnotationCommandSender<T> sender, String[] args) {
         Method method = this.subCommand.method();
-        List<Parameter> parameters = Arrays.stream(this.subCommand.method().getParameters()).toList();
-        List<String> options = new ArrayList<>(Collections.emptyList());
+        int start = this.subCommand.isMain() ? 0 : 1;
 
-        int paramSize = method.isAnnotationPresent(Main.class) ? parameters.size() - 1 : parameters.size();
-        if (args.length > paramSize) return options;
-        int index = args.length < 1 ? 0 : args.length - 1;
-
-        int paramIndex = method.isAnnotationPresent(Main.class) ? index + 1 : index;
-        if (paramIndex >= parameters.size() && paramIndex - 1 >= parameters.size()) return options;
-
-        Parameter parameter = parameters.get(paramIndex >= parameters.size() ? paramIndex - 1 : paramIndex);
-        Class<?> paramClass = parameter.getType();
-        if (args.length < index + 1) return options;
-        String arg = args[index];
-
-        if (parameter.isAnnotationPresent(Completion.class)) {
-            Completion completion = parameter.getAnnotation(Completion.class);
-            CompletionResolver<T> resolver = Resolvers.completion(completion.value());
-            if (resolver != null) {
-                return copyPartialMatches(arg, resolver.resolve(sender, arg), new ArrayList<>(resolver.resolve(sender, arg).size()));
-            }
+        if (args.length <= start) {
+            return List.of();
         }
 
-        CompletionResolver<T> completionResolver = Resolvers.completion(paramClass);
-        if (completionResolver != null) {
-            return copyPartialMatches(arg, completionResolver.resolve(sender, arg), new ArrayList<>(completionResolver.resolve(sender, arg).size()));
-        } else if (paramClass.isEnum()) {
-            return copyPartialMatches(arg, EnumSet.allOf((Class<? extends Enum>) paramClass).stream().map(value -> value.toString().toLowerCase()).toList(), new ArrayList<>(EnumSet.allOf((Class<? extends Enum>) paramClass).size()));
-        }
+        String input = String.join(" ", Arrays.copyOfRange(args, start, args.length));
 
-        return options;
-    }
-
-    private <S extends Collection<? super String>> S copyPartialMatches(final String token, final Iterable<String> originals, final S collection) throws UnsupportedOperationException, IllegalArgumentException {
-        if (token == null) {
-            collection.addAll(StreamSupport.stream(originals.spliterator(), false).toList());
-            return collection;
-        }
-
-        for (String string : originals) {
-            if (startsWithIgnoreCase(string, token)) {
-                collection.add(string);
-            }
-        }
-
-        return collection;
-    }
-
-    private boolean startsWithIgnoreCase(final String string, final String prefix) throws IllegalArgumentException, NullPointerException {
-        if (string.length() < prefix.length()) {
-            return false;
-        }
-        return string.regionMatches(true, 0, prefix, 0, prefix.length());
+        return CommandInput.complete(method, CommandParameters.positional(method), input, sender.getSender()).options();
     }
 }

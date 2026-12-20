@@ -4,8 +4,7 @@ import com.jazzkuh.commandlib.common.AnnotationCommandImpl;
 import com.jazzkuh.commandlib.common.chat.FormattingProvider;
 import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
-import com.jazzkuh.commandlib.common.annotations.Main;
-import com.jazzkuh.commandlib.common.annotations.Subcommand;
+import com.jazzkuh.commandlib.common.CommandRoot;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierPlatform;
 import com.jazzkuh.commandlib.common.brigadier.BrigadierTreeBuilder;
 import com.jazzkuh.commandlib.common.brigadier.HiddenAliases;
@@ -14,6 +13,7 @@ import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
+import net.kyori.adventure.text.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,11 +42,17 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         public void sendUsage(CommandSource source, List<String> lines) {
             AnnotationCommand.sendUsage(source, lines);
         }
+
+        @Override
+        public void sendResponse(CommandSource source, Component component) {
+            source.sendMessage(component);
+        }
     };
 
     protected final String commandName;
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
+    protected CommandRoot root;
 
     public AnnotationCommand() {
         if (!this.getClass().isAnnotationPresent(com.jazzkuh.commandlib.common.annotations.Command.class)) {
@@ -54,8 +60,29 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         }
 
         this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
-        this.mainCommands.addAll(AnnotationCommandParser.parseAll(this, Main.class));
-        this.subCommands.addAll(AnnotationCommandParser.parseAll(this, Subcommand.class));
+        this.init(CommandRoot.of(this, this.commandName));
+    }
+
+    /**
+     * Makes the command for one root of a handler, which may be any object; see
+     * {@link VelocityCommandLoader#register}.
+     */
+    public AnnotationCommand(CommandRoot root) {
+        this.commandName = root.name();
+        this.init(root);
+    }
+
+    private void init(CommandRoot root) {
+        this.root = root;
+        this.mainCommands.addAll(root.mainCommands());
+        this.subCommands.addAll(root.subCommands());
+    }
+
+    /**
+     * @return the object whose methods this command runs: the command itself, or the handler it was made for
+     */
+    public Object getHandler() {
+        return this.root.handler();
     }
 
     @Override
@@ -64,12 +91,12 @@ public class AnnotationCommand implements AnnotationCommandImpl {
     }
 
     public void register(CommandManager commandManager) {
-        List<String> visibleAliases = AnnotationCommandParser.rootAliases(this.mainCommands);
+        List<String> visibleAliases = this.root.rootAliases();
         List<String> hiddenAliases = AnnotationCommandParser.hiddenRootAliases(this.mainCommands);
         List<String> allAliases = new ArrayList<>(visibleAliases);
         allAliases.addAll(hiddenAliases);
 
-        BrigadierCommand command = new BrigadierCommand(new BrigadierTreeBuilder<>(PLATFORM).build(this, this.mainCommands, this.subCommands));
+        BrigadierCommand command = new BrigadierCommand(new BrigadierTreeBuilder<>(PLATFORM).build(this.root));
         CommandMeta meta = commandManager.metaBuilder(command).aliases(allAliases.toArray(new String[0])).build();
         commandManager.register(meta, command);
 

@@ -17,7 +17,7 @@ import java.util.Set;
 public class JDACommandLoader {
 	private static final @Getter Set<CommandData> toPropagate = new HashSet<>();
 	@Getter @Setter
-	private static boolean debug = true;
+	private static boolean debug = false;
 	public static final Map<Class<?>, OptionType> DEFINITIONS;
 
 	static {
@@ -41,5 +41,17 @@ public class JDACommandLoader {
 		action.addCommands(toPropagate).complete();
 		if (debug) System.out.println("Propagated " + toPropagate.size() + " commands.");
 		toPropagate.clear();
+	}
+
+	/**
+	 * Logs every command registered and run, and possible clashes between subcommands and arguments. Off by
+	 * default; the same as {@link #setDebug}.
+	 */
+	public static void setVerbose(boolean verbose) {
+		setDebug(verbose);
+	}
+
+	public static boolean isVerbose() {
+		return isDebug();
 	}
 }
