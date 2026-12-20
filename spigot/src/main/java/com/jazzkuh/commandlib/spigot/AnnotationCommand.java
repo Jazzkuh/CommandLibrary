@@ -20,6 +20,8 @@ import org.jetbrains.annotations.NotNull;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,6 +39,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
     protected final List<String> rootAliases = new ArrayList<>();
     protected Object handler = this;
+    protected CommandRoot root;
 
     public AnnotationCommand(String commandName) {
         super(commandName);
@@ -71,6 +74,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     }
 
     private void init(CommandRoot root) {
+        this.root = root;
         this.mainCommands.addAll(root.mainCommands());
         this.subCommands.addAll(root.subCommands());
         this.rootAliases.addAll(root.rootAliases());
@@ -81,6 +85,14 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
      */
     public Object getHandler() {
         return this.handler;
+    }
+
+    /**
+     * @return the object whose method runs {@code command}, which for a root built from several classes is the
+     * one that declares it
+     */
+    protected Object handlerOf(AnnotationSubCommand command) {
+        return this.root == null ? this.handler : this.root.handlerOf(command);
     }
 
     private static Predicate<String> permissions(CommandSender sender) {
@@ -110,19 +122,21 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             return true;
         }
 
-        AnnotationSubCommand match = null;
-        int matchLength = 0;
+        Match match = null;
         for (AnnotationSubCommand subCommand : subCommands) {
-            int length = matchLength(subCommand, args);
-            if (length > matchLength) {
-                match = subCommand;
-                matchLength = length;
+            for (String path : subCommand.labels()) {
+                String[] name = AnnotationCommandParser.tokens(path);
+                if (name.length > args.length || !prefixMatches(args, name, name.length)) continue;
+
+                Match candidate = new Match(subCommand, name);
+                if (match == null || candidate.score() > match.score()) match = candidate;
             }
         }
 
         if (match != null) {
-            String[] effectiveArgs = matchLength > 1 ? collapse(args, matchLength, match.getName()) : args;
-            this.executeCommand(match, sender, effectiveArgs);
+            int length = match.path().length;
+            String[] effectiveArgs = length > 1 ? collapse(args, length, match.command().getName()) : args;
+            this.executeCommand(match.command(), sender, effectiveArgs, match.values(args));
             return true;
         }
 
@@ -145,18 +159,41 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
                 && AnnotationCommandParser.anyPermitted(this.mainCommands, this.subCommands, permissions(sender));
     }
 
+    /**
+     * A subcommand whose path fits what was typed. A longer path fits better, and between paths of the same
+     * length the one with more literal words, so {@code group list} wins over {@code group <name>}.
+     */
+    private record Match(AnnotationSubCommand command, String[] path) {
+        int score() {
+            int literals = (int) Arrays.stream(this.path).filter(token -> !AnnotationCommandParser.isPathArgument(token)).count();
+            return this.path.length * 1000 + literals;
+        }
+
+        Map<String, String> values(String[] args) {
+            Map<String, String> values = new HashMap<>();
+            for (int i = 0; i < this.path.length; i++) {
+                if (AnnotationCommandParser.isPathArgument(this.path[i])) values.put(AnnotationCommandParser.pathArgumentName(this.path[i]), args[i]);
+            }
+            return values;
+        }
+    }
+
     private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args) {
+        this.executeCommand(subCommand, sender, args, Map.of());
+    }
+
+    private void executeCommand(AnnotationSubCommand subCommand, CommandSender sender, String[] args, Map<String, String> path) {
         if (!AnnotationCommandParser.permitted(subCommand, this.mainCommands, permissions(sender))) {
             PermissionException permissionException = new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
             send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(permissionException, permissionException.getMessage()));
             return;
         }
 
-        AnnotationCommandExecutor<CommandSender> commandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handler);
+        AnnotationCommandExecutor<CommandSender> commandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handlerOf(subCommand));
         AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
 
         try {
-            Object result = commandExecutor.executeForResult(commandSender, args);
+            Object result = commandExecutor.executeForResult(commandSender, args, path);
             CommandResponses.deliver(result, component -> send(sender, component), (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
@@ -177,7 +214,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
         for (AnnotationSubCommand mainCommand : this.mainCommands) {
             if (mainCommand.getPermission() == null || SpigotCommandLoader.hasPermission(sender, mainCommand.getPermission())) {
-                AnnotationCommandExecutor<CommandSender> mainCommandExecutor = new AnnotationCommandExecutor<>(mainCommand, this.handler);
+                AnnotationCommandExecutor<CommandSender> mainCommandExecutor = new AnnotationCommandExecutor<>(mainCommand, this.handlerOf(mainCommand));
                 options.addAll(mainCommandExecutor.complete(commandSender, args));
             }
         }
@@ -193,32 +230,37 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
                 if (name.length <= index && prefixMatches(args, name, name.length)) {
                     String[] effectiveArgs = name.length > 1 ? collapse(args, name.length, subCommand.getName()) : args;
-                    AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handler);
+                    AnnotationCommandExecutor<CommandSender> subCommandExecutor = new AnnotationCommandExecutor<>(subCommand, this.handlerOf(subCommand));
                     options.addAll(subCommandExecutor.complete(commandSender, effectiveArgs));
-                } else if (name.length > index && prefixMatches(args, name, index)
-                        && startsWithIgnoreCase(name[index], partial) && subCommand.visibleLabels().contains(label)) {
-                    options.add(name[index]);
+                } else if (name.length > index && prefixMatches(args, name, index) && subCommand.visibleLabels().contains(label)) {
+                    options.addAll(pathCompletions(subCommand, name[index], sender, partial));
                 }
             }
         }
         return new ArrayList<>(options);
     }
 
+    /**
+     * @return what to suggest for one word of a path: the word itself, or what the parameter of an argument
+     * suggests
+     */
+    private static List<String> pathCompletions(AnnotationSubCommand subCommand, String token, CommandSender sender, String partial) {
+        if (!AnnotationCommandParser.isPathArgument(token)) {
+            return startsWithIgnoreCase(token, partial) ? List.of(token) : List.of();
+        }
+
+        int index = subCommand.pathParameter(AnnotationCommandParser.pathArgumentName(token));
+        List<String> completions = AnnotationCommandExecutor.completions(subCommand.getMethod().getParameters()[index], sender, partial);
+
+        return completions.stream().filter(option -> startsWithIgnoreCase(option, partial)).toList();
+    }
+
     private static boolean prefixMatches(String[] args, String[] name, int count) {
         if (args.length < count || name.length < count) return false;
         for (int i = 0; i < count; i++) {
-            if (!name[i].equalsIgnoreCase(args[i])) return false;
+            if (!AnnotationCommandParser.pathMatches(name[i], args[i])) return false;
         }
         return true;
-    }
-
-    private static int matchLength(AnnotationSubCommand subCommand, String[] args) {
-        int length = 0;
-        for (String label : subCommand.labels()) {
-            String[] name = AnnotationCommandParser.tokens(label);
-            if (name.length > length && name.length <= args.length && prefixMatches(args, name, name.length)) length = name.length;
-        }
-        return length;
     }
 
     private static String[] collapse(String[] args, int count, String name) {

@@ -108,6 +108,44 @@ public class AnnotationCommandTest {
         }
     }
 
+    public static class Maintenance {
+
+        @com.jazzkuh.commandlib.common.annotations.Command("maintenance group <name> on")
+        public void on(CommandSender sender, @Completion("lobby|survival") String name, @Optional Integer minutes) {
+            last = Arrays.asList("on", name, minutes);
+        }
+
+        @com.jazzkuh.commandlib.common.annotations.Command("maintenance group <name> off")
+        public void off(CommandSender sender, String name) {
+            last = List.of("off", name);
+        }
+
+        @com.jazzkuh.commandlib.common.annotations.Command("maintenance group list")
+        public void list(CommandSender sender) {
+            last = List.of("list");
+        }
+    }
+
+    @com.jazzkuh.commandlib.common.annotations.Command("atlas")
+    public static class AtlasServers {
+
+        @Subcommand("servers")
+        public void servers(CommandSender sender) {
+            last = List.of("servers", this);
+        }
+    }
+
+    public static class AtlasPlayers {
+
+        @com.jazzkuh.commandlib.common.annotations.Command("atlas players <player> kick")
+        public void kick(CommandSender sender, String player) {
+            last = List.of("kick", player, this);
+        }
+    }
+
+    private static final AtlasServers SERVERS = new AtlasServers();
+    private static final AtlasPlayers PLAYERS = new AtlasPlayers();
+
     private static CommandManager commands;
     private static TestCommand command;
     private static List<AnnotationCommand> moderation;
@@ -122,6 +160,7 @@ public class AnnotationCommandTest {
         command = new TestCommand();
         command.register(commands);
         moderation = MinestomCommandLoader.register(commands, new Moderation());
+        MinestomCommandLoader.register(commands, new Maintenance(), SERVERS, PLAYERS);
     }
 
     @BeforeEach
@@ -232,5 +271,30 @@ public class AnnotationCommandTest {
         commands.execute(sender, "whois jeb_");
 
         assertEquals(List.of("Notch is online", "jeb_ is online"), sender.out);
+    }
+
+    @Test
+    public void argumentsInTheMiddleOfAPath() {
+        commands.execute(sender, "maintenance group lobby on 15");
+        assertEquals(Arrays.asList("on", "lobby", 15), last);
+
+        commands.execute(sender, "maintenance group survival off");
+        assertEquals(List.of("off", "survival"), last);
+
+        commands.execute(sender, "maintenance group list");
+        assertEquals(List.of("list"), last);
+
+        Suggestion suggestion = TabCompleteListener.getSuggestion(sender, "/maintenance group lo");
+        assertNotNull(suggestion);
+        assertEquals(List.of("lobby"), suggestion.getEntries().stream().map(SuggestionEntry::getEntry).toList());
+    }
+
+    @Test
+    public void oneRootFromSeveralClasses() {
+        commands.execute(sender, "atlas servers");
+        assertEquals(List.of("servers", SERVERS), last);
+
+        commands.execute(sender, "atlas players Notch kick");
+        assertEquals(List.of("kick", "Notch", PLAYERS), last);
     }
 }

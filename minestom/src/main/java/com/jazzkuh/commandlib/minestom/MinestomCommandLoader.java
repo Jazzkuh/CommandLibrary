@@ -50,9 +50,27 @@ public class MinestomCommandLoader {
      * @return the commands made, to unregister them later
      */
     public static List<AnnotationCommand> register(CommandManager commandManager, Object handler) {
+        return registerRoots(commandManager, CommandRoot.of(handler));
+    }
+
+    /**
+     * Registers the root commands of several handlers, with the roots that share a name, such as subcommands of
+     * {@code /atlas} spread over several classes, put together as one command.
+     *
+     * @return the commands made, to unregister them later
+     */
+    public static List<AnnotationCommand> register(CommandManager commandManager, Object first, Object... more) {
+        Object[] handlers = new Object[more.length + 1];
+        handlers[0] = first;
+        System.arraycopy(more, 0, handlers, 1, more.length);
+
+        return registerRoots(commandManager, CommandRoot.merge(handlers));
+    }
+
+    private static List<AnnotationCommand> registerRoots(CommandManager commandManager, List<CommandRoot> roots) {
         List<AnnotationCommand> commands = new ArrayList<>();
 
-        for (CommandRoot root : CommandRoot.of(handler)) {
+        for (CommandRoot root : roots) {
             AnnotationCommand command = new AnnotationCommand(root);
 
             command.register(commandManager);
