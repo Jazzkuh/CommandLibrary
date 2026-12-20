@@ -1,5 +1,6 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.annotations.Default;
 import com.jazzkuh.commandlib.common.annotations.Flag;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Optional;
@@ -45,11 +46,13 @@ public final class CommandParameters {
     }
 
     /**
-     * @return whether the parameter may be left out, as an {@link Optional} or {@link java.util.Optional}
-     * parameter or a switch
+     * @return whether the parameter may be left out, as an {@link Optional}, {@link Default} or
+     * {@link java.util.Optional} parameter or a switch
      */
     public static boolean optional(Parameter parameter) {
-        return parameter.isAnnotationPresent(Optional.class) || parameter.getType() == java.util.Optional.class || isSwitch(parameter);
+        boolean annotated = parameter.isAnnotationPresent(Optional.class) || parameter.isAnnotationPresent(Default.class);
+
+        return annotated || parameter.getType() == java.util.Optional.class || isSwitch(parameter);
     }
 
     public static boolean isSwitch(Parameter parameter) {

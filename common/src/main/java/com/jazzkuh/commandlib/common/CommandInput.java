@@ -1,10 +1,12 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.annotations.Default;
 import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.exception.ArgumentException;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.ParameterException;
+import com.jazzkuh.commandlib.common.resolvers.SuggestionContext;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
@@ -136,7 +138,7 @@ public final class CommandInput {
                     throw new ArgumentException();
                 }
 
-                into[slot] = CommandParameters.absent(parameter);
+                into[slot] = CommandInput.absent(parameter);
 
                 continue;
             }
@@ -165,7 +167,7 @@ public final class CommandInput {
                 throw new ArgumentException();
             }
 
-            into[index] = raw == null ? CommandParameters.absent(parameter) : CommandInput.single(parameter, raw);
+            into[index] = raw == null ? CommandInput.absent(parameter) : CommandInput.single(parameter, raw);
         }
     }
 
@@ -174,7 +176,16 @@ public final class CommandInput {
      * is already resolved, for the positional parameters at {@code slots} and the method's switches and flags.
      */
     public static Suggestions complete(Method method, List<Integer> slots, String input, Object sender) {
+        return CommandInput.complete(method, slots, input, sender, Map.of());
+    }
+
+    /**
+     * Like {@link #complete(Method, List, String, Object)}, with the arguments already typed before {@code input}
+     * by parameter name, which suggestions see through their {@link SuggestionContext}.
+     */
+    public static Suggestions complete(Method method, List<Integer> slots, String input, Object sender, Map<String, String> known) {
         Parameter[] parameters = method.getParameters();
+        Map<String, String> typed = new HashMap<>(known);
         List<Token> tokens = CommandInput.tokenize(input);
         Token current = tokens.get(tokens.size() - 1);
         Set<Integer> used = new LinkedHashSet<>();
@@ -184,6 +195,7 @@ public final class CommandInput {
 
         for (Token token : tokens.subList(0, tokens.size() - 1)) {
             if (awaiting != null) {
+                typed.put(CommandParameters.optionName(awaiting), token.value());
                 awaiting = null;
 
                 continue;
@@ -198,12 +210,22 @@ public final class CommandInput {
             List<Integer> named = literal ? List.of() : CommandInput.named(parameters, token.value());
 
             if (named.isEmpty()) {
-                positional++;
+                Parameter slot = CommandInput.slot(parameters, slots, positional++);
+
+                if (slot != null) {
+                    typed.merge(slot.getName(), token.value(), (before, after) -> before + " " + after);
+                }
 
                 continue;
             }
 
             used.addAll(named);
+
+            int equals = token.value().indexOf('=');
+
+            if (equals >= 0) {
+                typed.put(CommandParameters.optionName(parameters[named.get(named.size() - 1)]), token.value().substring(equals + 1));
+            }
 
             Parameter last = parameters[named.get(named.size() - 1)];
 
@@ -212,8 +234,12 @@ public final class CommandInput {
             }
         }
 
+        SuggestionContext context = new SuggestionContext(sender, typed);
+
         if (awaiting != null) {
-            return new Suggestions(current.start(), CommandInput.matching(AnnotationCommandExecutor.completions(awaiting, sender, current.value()), current.value()));
+            List<String> values = AnnotationCommandExecutor.completions(awaiting, sender, current.value(), context);
+
+            return new Suggestions(current.start(), CommandInput.matching(values, current.value()));
         }
 
         List<String> options = new ArrayList<>();
@@ -231,7 +257,7 @@ public final class CommandInput {
         Parameter parameter = CommandInput.slot(parameters, slots, positional);
 
         if (parameter != null) {
-            options.addAll(AnnotationCommandExecutor.completions(parameter, sender, current.value()));
+            options.addAll(AnnotationCommandExecutor.completions(parameter, sender, current.value(), context));
         }
 
         return new Suggestions(current.start(), CommandInput.matching(options, current.value()));
@@ -363,6 +389,24 @@ public final class CommandInput {
         }
 
         return -1;
+    }
+
+    /**
+     * @return the value of a parameter that was left out: its {@link Default} read as if typed, or
+     * {@link CommandParameters#absent}
+     */
+    public static Object absent(Parameter parameter) throws CommandException {
+        Default fallback = parameter.getAnnotation(Default.class);
+
+        if (fallback == null) {
+            return CommandParameters.absent(parameter);
+        }
+
+        if (CommandParameters.isGreedy(parameter)) {
+            return CommandParameters.present(parameter, CommandInput.greedy(parameter, CommandInput.parse(fallback.value())));
+        }
+
+        return CommandInput.single(parameter, fallback.value());
     }
 
     private static Object single(Parameter parameter, String raw) throws CommandException {

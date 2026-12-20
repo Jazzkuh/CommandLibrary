@@ -1,5 +1,6 @@
 package com.jazzkuh.commandlib.common;
 
+import com.jazzkuh.commandlib.common.annotations.Async;
 import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.annotations.Suggest;
@@ -8,18 +9,23 @@ import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.ContextResolverException;
-import com.jazzkuh.commandlib.common.exception.ErrorException;
+import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.ParameterException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
 import com.jazzkuh.commandlib.common.resolvers.CompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.ContextResolver;
+import com.jazzkuh.commandlib.common.resolvers.ContextualCompletionResolver;
 import com.jazzkuh.commandlib.common.resolvers.Resolvers;
+import com.jazzkuh.commandlib.common.resolvers.SuggestionContext;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Runs one command method: resolves the typed words into its parameters and invokes it on its handler, the
@@ -30,14 +36,12 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         Method method = this.subCommand.getMethod();
         Parameter[] parameters = method.getParameters();
 
-        if (!parameters[0].getType().isInstance(sender.getSender())) {
-            throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
-        }
+        Object adapted = AnnotationCommandExecutor.sender(parameters[0], sender.getSender());
 
         AnnotationCommandExecutor.requireResolvers(parameters);
 
         Object[] resolvedParameters = new Object[parameters.length];
-        resolvedParameters[0] = sender.getSender();
+        resolvedParameters[0] = adapted;
 
         CommandInput.resolve(method, CommandParameters.positional(method), CommandInput.of(this.words(args)), resolvedParameters);
 
@@ -78,22 +82,59 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         return bound == Math.rint(bound) && Math.abs(bound) < 1e15 ? String.valueOf((long) bound) : String.valueOf(bound);
     }
 
-    public void invoke(Object[] resolvedParameters) throws CommandException {
+    /**
+     * @return the sender as the method's first parameter takes it, made by a sender resolver when needed
+     * @throws PermissionException when this sender can't run the method
+     */
+    public static Object sender(Parameter first, Object sender) throws CommandException {
+        Object adapted = Resolvers.sender(first.getType(), sender);
+
+        if (adapted == null) {
+            throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, first.getType().getSimpleName()));
+        }
+
+        return adapted;
+    }
+
+    /**
+     * Runs the method, after its {@link com.jazzkuh.commandlib.common.annotations.Cooldown}. An
+     * {@link Async} method runs on {@link CommandResponses#getAsyncExecutor()} and gives a
+     * {@link CompletableFuture} of its result.
+     *
+     * @return what the method returned, for {@link CommandResponses#deliver}
+     */
+    public Object invoke(Object[] resolvedParameters) throws CommandException {
+        Method method = this.subCommand.getMethod();
+
+        CommandCooldowns.check(method, resolvedParameters[0]);
+
+        if (!method.isAnnotationPresent(Async.class)) {
+            return this.call(resolvedParameters);
+        }
+
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return this.call(resolvedParameters);
+            } catch (CommandException exception) {
+                throw new CompletionException(exception);
+            }
+        }, CommandResponses.getAsyncExecutor());
+    }
+
+    private Object call(Object[] resolvedParameters) throws CommandException {
         try {
             Method method = this.subCommand.getMethod();
             method.setAccessible(true);
-            method.invoke(this.handler, resolvedParameters);
+            return method.invoke(this.handler, resolvedParameters);
         } catch (InvocationTargetException exception) {
-            exception.getCause().printStackTrace();
-            throw new ErrorException(exception.getCause().getMessage());
+            throw CommandErrors.of(exception.getCause());
         } catch (Exception exception) {
-            exception.printStackTrace();
-            throw new ErrorException(exception.getMessage());
+            throw CommandErrors.of(exception);
         }
     }
 
-    public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
-        this.invoke(this.resolve(sender, args));
+    public Object execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        return this.invoke(this.resolve(sender, args));
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -117,8 +158,16 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
      * @return every value to suggest for the parameter, from its {@link Suggest} values, its {@link SuggestWith}
      * or {@link Completion} resolver, the resolver of its type, or its enum constants, in that order
      */
-    @SuppressWarnings({"unchecked", "rawtypes"})
     public static List<String> completions(Parameter parameter, Object sender, String arg) {
+        return AnnotationCommandExecutor.completions(parameter, sender, arg, new SuggestionContext(sender, Map.of()));
+    }
+
+    /**
+     * Like {@link #completions(Parameter, Object, String)}, where a {@link ContextualCompletionResolver} also sees
+     * the arguments typed before.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<String> completions(Parameter parameter, Object sender, String arg, SuggestionContext context) {
         Suggest suggest = parameter.getAnnotation(Suggest.class);
 
         if (suggest != null) {
@@ -136,7 +185,8 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         if (resolver == null) resolver = Resolvers.completion(element);
 
         if (resolver != null) {
-            List<String> resolved = resolver.resolve(new AnnotationCommandSender<>(sender), arg);
+            AnnotationCommandSender<Object> wrapped = new AnnotationCommandSender<>(sender);
+            List<String> resolved = resolver instanceof ContextualCompletionResolver<Object> contextual ? contextual.resolve(wrapped, arg, context) : resolver.resolve(wrapped, arg);
 
             return resolved == null ? List.of() : resolved;
         }

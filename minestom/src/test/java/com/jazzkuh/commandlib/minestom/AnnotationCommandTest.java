@@ -97,6 +97,11 @@ public class AnnotationCommandTest {
             last = Arrays.asList("kick", target, silent, reason);
         }
 
+        @com.jazzkuh.commandlib.common.annotations.Command("whois")
+        public String whois(CommandSender sender, @Default("Notch") String name) {
+            return name + " is online";
+        }
+
         @com.jazzkuh.commandlib.common.annotations.Command({"speed", "sp"})
         public void speed(CommandSender sender, @Range(min = 1, max = 10) java.util.Optional<Integer> speed) {
             last = Arrays.asList("speed", speed);
@@ -219,5 +224,13 @@ public class AnnotationCommandTest {
         assertTrue(commands.commandExists("temporary"));
         temporary.unregister(commands);
         assertFalse(commands.commandExists("temporary"));
+    }
+
+    @Test
+    public void returnValuesAreSent() {
+        commands.execute(sender, "whois");
+        commands.execute(sender, "whois jeb_");
+
+        assertEquals(List.of("Notch is online", "jeb_ is online"), sender.out);
     }
 }

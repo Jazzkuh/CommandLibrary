@@ -47,6 +47,11 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         public void sendUsage(CommandSourceStack source, List<String> lines) {
             AnnotationCommand.sendUsage(source, lines);
         }
+
+        @Override
+        public void sendResponse(CommandSourceStack source, net.kyori.adventure.text.Component component) {
+            source.sendSystemMessage(toMinecraft(source, component));
+        }
     };
 
     protected final String commandName;

@@ -17,6 +17,7 @@ public enum CommandMessage {
     NUMBER_TOO_SMALL("{0} must not be less than {1}"),
     NUMBER_TOO_BIG("{0} must not be more than {1}"),
     MISSING_FLAG_VALUE("{0} needs a value after it"),
+    COOLDOWN("You can use this command again in {0}."),
     DISCORD_INVALID_USAGE("Invalid usage."),
     DISCORD_NOT_ENOUGH_ARGUMENTS("Not enough arguments."),
     DISCORD_NO_PERMISSION("You do not have permission to execute this command.");

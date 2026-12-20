@@ -8,18 +8,22 @@ import com.jazzkuh.commandlib.common.AnnotationCommandParser;
 import com.jazzkuh.commandlib.common.AnnotationSubCommand;
 import com.jazzkuh.commandlib.common.CommandInput;
 import com.jazzkuh.commandlib.common.CommandParameters;
+import com.jazzkuh.commandlib.common.CommandResponses;
 import com.jazzkuh.commandlib.common.CommandRoot;
 import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
+import com.jazzkuh.commandlib.common.exception.ParameterException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
-import com.jazzkuh.commandlib.common.resolvers.Resolvers;
+import com.jazzkuh.commandlib.common.resolvers.SuggestionContext;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.*;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.context.ParsedCommandNode;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -31,6 +35,7 @@ import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -66,7 +71,7 @@ public final class BrigadierTreeBuilder<S> {
         Command<S> usage = context -> this.usage(context.getSource(), command, mains, subs);
 
         List<AnnotationSubCommand> sortedMains = mains.stream()
-                .sorted(Comparator.comparing(main -> !firstArgumentNative(main)))
+                .sorted(Comparator.comparing(main -> !this.firstArgumentNative(main)))
                 .toList();
         AnnotationSubCommand bareMain = sortedMains.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
 
@@ -109,12 +114,12 @@ public final class BrigadierTreeBuilder<S> {
         CommandNode<S> node = parent;
         for (int k = 0; k < typed; k++) {
             Parameter parameter = parameters[positional.get(k)];
-            ArgumentType<?> type = argumentType(parameter);
+            ArgumentType<?> type = this.argumentType(parameter);
             String name = this.uniqueName(node, parameter.getName(), type, sub);
             names[positional.get(k)] = name;
 
             RequiredArgumentBuilder<S, ?> argument = RequiredArgumentBuilder.argument(name, type);
-            if (!NATIVE.containsKey(CommandParameters.type(parameter))) argument.suggests(this.suggestions(parameter));
+            if (!this.isNative(CommandParameters.type(parameter))) argument.suggests(this.suggestions(parameter));
             if (k == 0 && main) argument.requires(source -> AnnotationCommandParser.anyMainPermitted(this.mains, this.has(source)));
 
             boolean runnable = k + 1 >= lastRequired;
@@ -161,22 +166,23 @@ public final class BrigadierTreeBuilder<S> {
                 Parameter[] parameters = method.getParameters();
                 Object sender = this.platform.unwrap(source);
                 if (!parameters[0].getType().isInstance(sender) && parameters[0].getType().isInstance(source)) sender = source;
-                if (!parameters[0].getType().isInstance(sender)) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
 
                 Object[] resolved = new Object[parameters.length];
-                resolved[0] = sender;
+                resolved[0] = AnnotationCommandExecutor.sender(parameters[0], sender);
 
                 List<Integer> positional = CommandParameters.positional(method);
                 for (int k = 0; k < present; k++) {
                     int index = positional.get(k);
-                    resolved[index] = fromContext(context, parameters[index], names[index]);
+                    resolved[index] = this.fromContext(context, parameters[index], names[index]);
                 }
 
                 List<Integer> remaining = new ArrayList<>(positional.subList(Math.min(present, positional.size()), positional.size()));
                 List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(context.getArgument(tail, String.class));
                 CommandInput.resolve(method, remaining, words, resolved);
 
-                new AnnotationCommandExecutor<>(sub, command.handler()).invoke(resolved);
+                Object result = new AnnotationCommandExecutor<>(sub, command.handler()).invoke(resolved);
+                CommandResponses.deliver(result, component -> this.platform.sendResponse(source, component),
+                        (exception, message) -> this.platform.sendError(source, exception, message));
                 return Command.SINGLE_SUCCESS;
             } catch (CommandException exception) {
                 String message = CommandErrors.message(exception);
@@ -188,9 +194,10 @@ public final class BrigadierTreeBuilder<S> {
         return context -> this.platform.execute(context, body);
     }
 
-    private static Object fromContext(CommandContext<?> context, Parameter parameter, String name) throws CommandException {
+    private Object fromContext(CommandContext<S> context, Parameter parameter, String name) throws CommandException {
         Class<?> type = CommandParameters.type(parameter);
         if (NATIVE.containsKey(type)) return CommandParameters.present(parameter, context.getArgument(name, type));
+        if (this.platform.argumentType(type) != null) return CommandParameters.present(parameter, this.platformArgument(context, name, type));
 
         String raw = context.getArgument(name, String.class);
         if (type == String.class) return CommandParameters.present(parameter, raw);
@@ -198,11 +205,34 @@ public final class BrigadierTreeBuilder<S> {
         return CommandParameters.present(parameter, AnnotationCommandExecutor.resolveSingle(type, raw));
     }
 
+    private Object platformArgument(CommandContext<S> context, String name, Class<?> type) throws CommandException {
+        try {
+            return this.platform.argument(context, name, type);
+        } catch (CommandSyntaxException exception) {
+            throw new ParameterException(exception.getRawMessage().getString());
+        }
+    }
+
+    /**
+     * @return the arguments parsed before the one being suggested for, by name, as typed
+     */
+    private static <S> Map<String, String> typed(CommandContext<S> context) {
+        Map<String, String> typed = new HashMap<>();
+        for (ParsedCommandNode<S> parsed : context.getNodes()) {
+            if (parsed.getNode() instanceof ArgumentCommandNode<S, ?> argument) {
+                typed.put(argument.getName(), parsed.getRange().get(context.getInput()));
+            }
+        }
+        return typed;
+    }
+
     private SuggestionProvider<S> suggestions(Parameter parameter) {
         return (context, builder) -> {
             String remaining = builder.getRemaining();
             try {
-                for (String option : AnnotationCommandExecutor.completions(parameter, this.platform.unwrap(context.getSource()), remaining)) {
+                Object sender = this.platform.unwrap(context.getSource());
+                SuggestionContext typed = new SuggestionContext(sender, typed(context));
+                for (String option : AnnotationCommandExecutor.completions(parameter, sender, remaining, typed)) {
                     String suggestion = CommandParameters.isGreedy(parameter) ? option : StringArgumentType.escapeIfRequired(option);
                     if (option.regionMatches(true, 0, remaining, 0, remaining.length())
                             || suggestion.regionMatches(true, 0, remaining, 0, remaining.length())) builder.suggest(suggestion);
@@ -218,7 +248,7 @@ public final class BrigadierTreeBuilder<S> {
         return (context, builder) -> {
             try {
                 Object sender = this.platform.unwrap(context.getSource());
-                CommandInput.Suggestions suggestions = CommandInput.complete(method, slots, builder.getRemaining(), sender);
+                CommandInput.Suggestions suggestions = CommandInput.complete(method, slots, builder.getRemaining(), sender, typed(context));
                 SuggestionsBuilder offset = builder.createOffset(builder.getStart() + suggestions.start());
 
                 for (String option : suggestions.options()) {
@@ -280,7 +310,14 @@ public final class BrigadierTreeBuilder<S> {
         return !(a instanceof StringArgumentType string) || string.getType() == ((StringArgumentType) b).getType();
     }
 
-    private static ArgumentType<?> argumentType(Parameter parameter) {
+    private boolean isNative(Class<?> type) {
+        return NATIVE.containsKey(type) || this.platform.argumentType(type) != null;
+    }
+
+    private ArgumentType<?> argumentType(Parameter parameter) {
+        ArgumentType<?> platformType = this.platform.argumentType(CommandParameters.type(parameter));
+        if (platformType != null && !CommandParameters.isGreedy(parameter)) return platformType;
+
         Range range = parameter.getAnnotation(Range.class);
         if (range != null) {
             ArgumentType<?> ranged = ranged(CommandParameters.type(parameter), range.min(), range.max());
@@ -306,9 +343,9 @@ public final class BrigadierTreeBuilder<S> {
         return null;
     }
 
-    private static boolean firstArgumentNative(AnnotationSubCommand sub) {
+    private boolean firstArgumentNative(AnnotationSubCommand sub) {
         Parameter first = AnnotationCommandParser.firstArgument(sub);
-        return first != null && !CommandParameters.hasOptions(sub.getMethod()) && NATIVE.containsKey(CommandParameters.type(first));
+        return first != null && !CommandParameters.hasOptions(sub.getMethod()) && this.isNative(CommandParameters.type(first));
     }
 
     /**

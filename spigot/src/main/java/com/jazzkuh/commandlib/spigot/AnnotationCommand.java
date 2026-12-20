@@ -156,12 +156,17 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
 
         try {
-            commandExecutor.execute(commandSender, args);
+            Object result = commandExecutor.execute(commandSender, args);
+            CommandResponses.deliver(result, component -> send(sender, component), (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
             if (message == null) this.formatUsage(sender);
-            else send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(commandException, message));
+            else sendError(sender, commandException, message);
         }
+    }
+
+    private static void sendError(CommandSender sender, CommandException exception, String message) {
+        send(sender, FormattingProvider.orDefault(SpigotCommandLoader.getFormattingProvider()).formatError(exception, message));
     }
 
     @Override

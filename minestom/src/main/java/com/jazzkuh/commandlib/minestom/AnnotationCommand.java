@@ -8,6 +8,7 @@ import com.jazzkuh.commandlib.common.annotations.Range;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
+import com.jazzkuh.commandlib.common.resolvers.SuggestionContext;
 import com.jazzkuh.commandlib.minestom.terminal.LoggingConsoleSender;
 import com.jazzkuh.commandlib.minestom.utils.permission.Permissable;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -134,7 +135,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             if (k == typed || (k > 0 && CommandParameters.isGreedy(parameters[positional.get(k - 1)]))) break;
 
             int index = positional.get(k);
-            arguments[index] = this.argument(parameters[index]);
+            arguments[index] = this.argument(parameters[index], previous(parameters, arguments));
             syntax.add(arguments[index]);
         }
 
@@ -143,9 +144,10 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         ArgumentStringArray tail = ArgumentType.StringArray("arguments");
         List<Integer> slots = positional.subList(typed, positional.size());
         int before = prefix.size() + typed + 1;
+        Map<String, Argument<?>> previous = previous(parameters, arguments);
         tail.setSuggestionCallback((sender, context, suggestion) -> {
             String input = afterWords(suggestion.getInput().replace("\u0000", ""), before);
-            for (String option : CommandInput.complete(method, slots, input, sender).options()) suggestion.addEntry(new SuggestionEntry(option));
+            for (String option : CommandInput.complete(method, slots, input, sender, typed(context, previous)).options()) suggestion.addEntry(new SuggestionEntry(option));
         });
 
         syntax.add(tail);
@@ -210,7 +212,30 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return argument;
     }
 
-    private Argument<?> argument(Parameter parameter) {
+    /**
+     * @return the arguments made so far, by parameter name
+     */
+    private static Map<String, Argument<?>> previous(Parameter[] parameters, Argument<?>[] arguments) {
+        Map<String, Argument<?>> previous = new LinkedHashMap<>();
+        for (int i = 1; i < arguments.length; i++) {
+            if (arguments[i] != null) previous.put(parameters[i].getName(), arguments[i]);
+        }
+        return previous;
+    }
+
+    /**
+     * @return what was typed for the earlier arguments, by parameter name
+     */
+    private static Map<String, String> typed(CommandContext context, Map<String, Argument<?>> previous) {
+        Map<String, String> typed = new HashMap<>();
+        previous.forEach((name, argument) -> {
+            String raw = context.getRaw(argument);
+            if (raw != null) typed.put(name, raw);
+        });
+        return typed;
+    }
+
+    private Argument<?> argument(Parameter parameter, Map<String, Argument<?>> previous) {
         Function<String, Argument<?>> nativeType = NATIVE.get(CommandParameters.type(parameter));
         if (nativeType != null) return ranged(nativeType.apply(parameter.getName()), parameter.getAnnotation(Range.class));
         if (CommandParameters.isGreedy(parameter)) return ArgumentType.StringArray(parameter.getName());
@@ -218,14 +243,15 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return ArgumentType.Word(parameter.getName()).setSuggestionCallback((sender, context, suggestion) -> {
             String input = suggestion.getInput().replace("\u0000", "");
             String partial = input.substring(input.lastIndexOf(' ') + 1);
-            for (String option : AnnotationCommandExecutor.completions(parameter, sender, partial)) {
+            SuggestionContext typed = new SuggestionContext(sender, typed(context, previous));
+            for (String option : AnnotationCommandExecutor.completions(parameter, sender, partial, typed)) {
                 if (option.regionMatches(true, 0, partial, 0, partial.length())) suggestion.addEntry(new SuggestionEntry(option));
             }
         });
     }
 
-    private void execute(CommandSender sender, CommandContext context, AnnotationSubCommand sub, Argument<?>[] arguments, int present, ArgumentStringArray tail) {
-        if (sender instanceof ConsoleSender) sender = new LoggingConsoleSender();
+    private void execute(CommandSender commandSender, CommandContext context, AnnotationSubCommand sub, Argument<?>[] arguments, int present, ArgumentStringArray tail) {
+        CommandSender sender = commandSender instanceof ConsoleSender ? new LoggingConsoleSender() : commandSender;
         if (sender instanceof Player player && MinestomCommandLoader.isDebug()) {
             LOGGER.info("Command executed by {}: {}", player.getUsername(), context.getInput());
         }
@@ -235,10 +261,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
 
             Method method = sub.getMethod();
             Parameter[] parameters = method.getParameters();
-            if (!parameters[0].getType().isInstance(sender)) throw new PermissionException(CommandMessages.get(CommandMessage.WRONG_SENDER, parameters[0].getType().getSimpleName()));
-
             Object[] resolved = new Object[parameters.length];
-            resolved[0] = sender;
+            resolved[0] = AnnotationCommandExecutor.sender(parameters[0], sender);
 
             List<Integer> positional = CommandParameters.positional(method);
             for (int k = 0; k < present; k++) {
@@ -250,12 +274,17 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(String.join(" ", context.get(tail)));
             CommandInput.resolve(method, remaining, words, resolved);
 
-            new AnnotationCommandExecutor<>(sub, this.handler).invoke(resolved);
+            Object result = new AnnotationCommandExecutor<>(sub, this.handler).invoke(resolved);
+            CommandResponses.deliver(result, sender::sendMessage, (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
             if (message == null) this.formatUsage(sender);
-            else sender.sendMessage(FormattingProvider.orDefault(MinestomCommandLoader.getFormattingProvider()).formatError(commandException, message));
+            else sendError(sender, commandException, message);
         }
+    }
+
+    private static void sendError(CommandSender sender, CommandException exception, String message) {
+        sender.sendMessage(FormattingProvider.orDefault(MinestomCommandLoader.getFormattingProvider()).formatError(exception, message));
     }
 
     private static Object fromContext(CommandContext context, Parameter parameter, Argument<?> argument) throws CommandException {

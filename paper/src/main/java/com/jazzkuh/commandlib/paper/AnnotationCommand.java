@@ -15,7 +15,14 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import com.jazzkuh.commandlib.spigot.SpigotCommandLoader;
+import com.mojang.brigadier.arguments.ArgumentType;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.EntitySelectorArgumentResolver;
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.World;
+import org.bukkit.entity.Entity;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -46,6 +53,26 @@ public class AnnotationCommand implements AnnotationCommandImpl {
             @Override
             public void sendUsage(CommandSourceStack source, List<String> lines) {
                 AnnotationCommand.sendUsage(source.getSender(), lines);
+            }
+
+            @Override
+            public void sendResponse(CommandSourceStack source, Component component) {
+                source.getSender().sendMessage(component);
+            }
+
+            @Override
+            public ArgumentType<?> argumentType(Class<?> type) {
+                if (type == Player.class) return ArgumentTypes.player();
+                if (type == Entity.class) return ArgumentTypes.entity();
+                if (type == World.class) return ArgumentTypes.world();
+                return null;
+            }
+
+            @Override
+            public Object argument(CommandContext<CommandSourceStack> context, String name, Class<?> type) throws CommandSyntaxException {
+                if (type == Player.class) return context.getArgument(name, PlayerSelectorArgumentResolver.class).resolve(context.getSource()).getFirst();
+                if (type == Entity.class) return context.getArgument(name, EntitySelectorArgumentResolver.class).resolve(context.getSource()).getFirst();
+                return context.getArgument(name, type);
             }
 
             @Override

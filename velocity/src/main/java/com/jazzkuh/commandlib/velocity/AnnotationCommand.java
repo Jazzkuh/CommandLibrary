@@ -13,6 +13,7 @@ import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
+import net.kyori.adventure.text.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +41,11 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         @Override
         public void sendUsage(CommandSource source, List<String> lines) {
             AnnotationCommand.sendUsage(source, lines);
+        }
+
+        @Override
+        public void sendResponse(CommandSource source, Component component) {
+            source.sendMessage(component);
         }
     };
 

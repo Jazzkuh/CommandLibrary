@@ -1,6 +1,7 @@
 package com.jazzkuh.commandlib.common.resolvers;
 
 import com.jazzkuh.commandlib.common.resolvers.context.*;
+import com.jazzkuh.commandlib.common.exception.CommandException;
 import lombok.experimental.UtilityClass;
 
 import java.lang.reflect.Constructor;
@@ -16,6 +17,7 @@ public class Resolvers {
     private static final Map<Class<?>, CompletionResolver<?>> completionResolvers = new HashMap<>();
     private static final Map<String, CompletionResolver<?>> completionStrings = new HashMap<>();
     private static final Map<Class<?>, CompletionResolver<?>> completionClasses = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, SenderResolver<?>> senderResolvers = new ConcurrentHashMap<>();
 
     static {
         contextResolvers.put(String.class, new StringResolver());
@@ -96,5 +98,27 @@ public class Resolvers {
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException exception) {
             throw new IllegalStateException("Unable to create " + resolverClass.getName(), exception);
         }
+    }
+
+    /**
+     * Lets command methods take {@code type} as their sender, made from whoever ran the command by
+     * {@code resolver}.
+     */
+    public static <T> void registerSender(Class<T> type, SenderResolver<? extends T> resolver) {
+        senderResolvers.put(type, resolver);
+    }
+
+    /**
+     * @return the sender as {@code type}: itself when it already is one, else what the sender resolver registered
+     * for {@code type} makes of it, or {@code null} when neither works
+     */
+    public static Object sender(Class<?> type, Object sender) throws CommandException {
+        if (type.isInstance(sender)) {
+            return sender;
+        }
+
+        SenderResolver<?> resolver = senderResolvers.get(type);
+
+        return resolver == null ? null : resolver.resolve(sender);
     }
 }
