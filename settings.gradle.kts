@@ -12,7 +12,7 @@ plugins {
 
 rootProject.name = "CommandLibrary"
 
-include("common", "spigot", "paper", "velocity", "minestom", "jda", "fabric", "neoforge")
+include("common", "spigot", "paper", "velocity", "bungee", "minestom", "jda", "fabric", "neoforge")
 
 dependencyResolutionManagement {
     repositories {

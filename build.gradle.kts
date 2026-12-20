@@ -15,7 +15,7 @@ subprojects {
 
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
-        if (project.name == "common") {
+        if (project.name == "common" || project.name == "bungee") {
             options.release.set(21)
         }
         options.compilerArgs.add("-parameters")
