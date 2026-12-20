@@ -54,7 +54,7 @@ public class BrigadierOptionsTest {
     public static class Warps {
 
         @Command("warp")
-        public void warp(String sender, @Completion({"spawn", "mine"}) String name) {
+        public void warp(String sender, @Completion("spawn|mine") String name) {
             last = List.of("warp", name);
         }
 
@@ -64,7 +64,7 @@ public class BrigadierOptionsTest {
             last = List.of("set", name, server);
         }
 
-        @Command({"give", "g"})
+        @Command(value = "give", aliases = {"g"})
         public void give(String sender, String item, Optional<Integer> amount, @Flag(shorthand = 'n') Optional<String> name, @Switch(shorthand = 'q') boolean quiet) {
             last = Arrays.asList("give", item, amount, name, quiet);
         }

@@ -102,7 +102,7 @@ public class AnnotationCommandTest {
             return name + " is online";
         }
 
-        @com.jazzkuh.commandlib.common.annotations.Command({"speed", "sp"})
+        @com.jazzkuh.commandlib.common.annotations.Command(value = "speed", aliases = {"sp"})
         public void speed(CommandSender sender, @Range(min = 1, max = 10) java.util.Optional<Integer> speed) {
             last = Arrays.asList("speed", speed);
         }

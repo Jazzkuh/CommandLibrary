@@ -24,7 +24,7 @@ public class CommandInputTest {
     public static class Commands {
 
         public void kick(String sender, String target, Optional<Integer> minutes, @Switch(shorthand = 's') boolean silent,
-                         @Switch(shorthand = 'f') boolean force, @Flag(shorthand = 'r') @Completion({"spam", "grief"}) Optional<String> reason) {
+                         @Switch(shorthand = 'f') boolean force, @Flag(shorthand = 'r') @Completion("spam|grief") Optional<String> reason) {
         }
 
         public void say(String sender, @Greedy String message, @Switch(shorthand = 'b') boolean broadcast) {

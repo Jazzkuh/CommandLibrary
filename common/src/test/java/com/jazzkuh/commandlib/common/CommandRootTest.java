@@ -29,12 +29,12 @@ public class CommandRootTest {
         public void set(String sender, String name, @Switch boolean server) {
         }
 
-        @Command({"give", "g"})
+        @Command(value = "give", aliases = {"g"})
         public void give(String sender, String item, Optional<Integer> amount) {
         }
     }
 
-    @Command({"itemmodifier", "im"})
+    @Command(value = "itemmodifier", aliases = {"im"})
     public static class ItemModifier {
 
         @Main
@@ -147,7 +147,7 @@ public class CommandRootTest {
         }
 
         @Command("mode")
-        public void mode(String sender, @Completion({"day", "night"}) String mode) {
+        public void mode(String sender, @Completion("day|night") String mode) {
         }
 
         @Command("mode night")

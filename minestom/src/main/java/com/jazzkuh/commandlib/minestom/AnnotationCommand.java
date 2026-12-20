@@ -62,7 +62,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             throw new IllegalArgumentException("AnnotationCommand needs to have a @Command annotation!");
         }
 
-        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value()[0];
+        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
         this.init(CommandRoot.of(this, this.commandName));
     }
 
@@ -274,7 +274,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(String.join(" ", context.get(tail)));
             CommandInput.resolve(method, remaining, words, resolved);
 
-            Object result = new AnnotationCommandExecutor<>(sub, this.handler).invoke(resolved);
+            Object result = new AnnotationCommandExecutor<>(sub, this.handler).invokeForResult(resolved);
             CommandResponses.deliver(result, sender::sendMessage, (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);

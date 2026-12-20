@@ -180,7 +180,7 @@ public final class BrigadierTreeBuilder<S> {
                 List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(context.getArgument(tail, String.class));
                 CommandInput.resolve(method, remaining, words, resolved);
 
-                Object result = new AnnotationCommandExecutor<>(sub, command.handler()).invoke(resolved);
+                Object result = new AnnotationCommandExecutor<>(sub, command.handler()).invokeForResult(resolved);
                 CommandResponses.deliver(result, component -> this.platform.sendResponse(source, component),
                         (exception, message) -> this.platform.sendError(source, exception, message));
                 return Command.SINGLE_SUCCESS;

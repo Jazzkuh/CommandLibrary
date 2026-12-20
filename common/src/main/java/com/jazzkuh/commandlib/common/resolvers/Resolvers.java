@@ -7,6 +7,7 @@ import lombok.experimental.UtilityClass;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,23 +74,30 @@ public class Resolvers {
     }
 
     /**
-     * @return the completion a {@link Completion} names when it is a single registered name, otherwise one that
-     * suggests its values
+     * @return the completion a {@link Completion} names when it is registered, otherwise one that suggests its
+     * {@code |}-separated values
      */
     public static <T> CompletionResolver<T> completion(Completion completion) {
-        String[] values = completion.value();
+        CompletionResolver<T> registered = completion(completion.value());
 
-        if (values.length == 1) {
-            CompletionResolver<T> registered = completion(values[0]);
-
-            if (registered != null) {
-                return registered;
-            }
+        if (registered != null) {
+            return registered;
         }
 
-        List<String> inline = List.of(values);
+        List<String> inline = inlineValues(completion);
 
         return (sender, arg) -> inline;
+    }
+
+    /**
+     * @return the values a {@link Completion} lists itself, or none when it names a registered completion
+     */
+    public static List<String> inlineValues(Completion completion) {
+        if (completion(completion.value()) != null) {
+            return List.of();
+        }
+
+        return Arrays.stream(completion.value().split("\\|")).map(String::trim).filter(value -> !value.isEmpty()).toList();
     }
 
     /**

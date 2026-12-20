@@ -131,9 +131,8 @@ public class AnnotationCommandParser {
         }
 
         Completion completion = parameter.getAnnotation(Completion.class);
-        boolean inline = completion != null && (completion.value().length != 1 || Resolvers.completion(completion.value()[0]) == null);
 
-        return inline ? List.of(completion.value()) : List.of();
+        return completion == null ? List.of() : Resolvers.inlineValues(completion);
     }
 
     /**

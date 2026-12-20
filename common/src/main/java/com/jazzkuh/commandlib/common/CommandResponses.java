@@ -19,7 +19,7 @@ import java.util.function.Function;
  * {@link CharSequence} as plain text, and every element of an {@link Iterable} or array on its own. An
  * {@link Optional} sends its value when it has one, and a {@link CompletionStage} sends its result once it is
  * done or reports what it failed with. Other types are sent through the function {@link #register registered}
- * for them, or as their {@code toString()}.
+ * for them, and left alone otherwise, so a command that returns something like a {@code boolean} stays quiet.
  */
 public final class CommandResponses {
     private static final Map<Class<?>, Function<Object, Component>> RESPONSES = new ConcurrentHashMap<>();
@@ -104,7 +104,11 @@ public final class CommandResponses {
             return;
         }
 
-        reply.accept(CommandResponses.component(result));
+        Component component = CommandResponses.component(result);
+
+        if (component != null) {
+            reply.accept(component);
+        }
     }
 
     /**
@@ -136,6 +140,6 @@ public final class CommandResponses {
             }
         }
 
-        return Component.text(String.valueOf(result));
+        return null;
     }
 }

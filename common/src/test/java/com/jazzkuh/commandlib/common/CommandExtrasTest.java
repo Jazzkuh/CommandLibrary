@@ -129,7 +129,7 @@ public class CommandExtrasTest {
     }
 
     private Object run(String name, Object sender, String... args) throws CommandException {
-        return this.executor(name).execute(new AnnotationCommandSender<>(sender), args);
+        return this.executor(name).executeForResult(new AnnotationCommandSender<>(sender), args);
     }
 
     private void deliver(Object result) {
@@ -149,6 +149,8 @@ public class CommandExtrasTest {
         this.deliver(this.run("shout", "bob"));
         this.deliver(this.run("where", "bob"));
         this.deliver(Optional.empty());
+        this.deliver(true);
+        this.deliver(42);
 
         assertEquals(List.of("Hello world from bob", "hey there", "hey there", "1, 2"), this.replies.stream().map(CommandExtrasTest::text).toList());
     }

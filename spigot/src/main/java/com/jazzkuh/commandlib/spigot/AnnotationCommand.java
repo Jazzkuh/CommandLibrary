@@ -65,7 +65,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             throw new IllegalArgumentException("AnnotationCommand needs to have a @Command annotation!");
         }
 
-        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value()[0];
+        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
         this.setName(this.commandName);
         this.init(CommandRoot.of(this, this.commandName));
     }
@@ -156,7 +156,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         AnnotationCommandSender<CommandSender> commandSender = new AnnotationCommandSender<>(sender);
 
         try {
-            Object result = commandExecutor.execute(commandSender, args);
+            Object result = commandExecutor.executeForResult(commandSender, args);
             CommandResponses.deliver(result, component -> send(sender, component), (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);

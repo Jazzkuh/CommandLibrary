@@ -66,10 +66,10 @@ public record CommandRoot(String name, List<String> aliases, Object handler, Lis
         Class<?> type = handler.getClass();
         Command declared = type.getAnnotation(Command.class);
         Map<String, Builder> builders = new LinkedHashMap<>();
-        String className = classRoot != null ? classRoot : declared != null ? declared.value()[0] : null;
+        String className = classRoot != null ? classRoot : declared != null ? declared.value() : null;
 
         if (className != null) {
-            List<String> aliases = declared == null ? List.of() : Arrays.asList(declared.value()).subList(1, declared.value().length);
+            List<String> aliases = declared == null ? List.of() : Arrays.asList(declared.aliases());
 
             CommandRoot.builder(builders, className).aliases.addAll(aliases);
         }
@@ -117,7 +117,12 @@ public record CommandRoot(String name, List<String> aliases, Object handler, Lis
     }
 
     private static void addPaths(Map<String, Builder> builders, Method method) {
-        for (String path : method.getAnnotation(Command.class).value()) {
+        Command command = method.getAnnotation(Command.class);
+        List<String> paths = new ArrayList<>(List.of(command.value()));
+
+        paths.addAll(Arrays.asList(command.aliases()));
+
+        for (String path : paths) {
             String[] tokens = AnnotationCommandParser.tokens(path);
             Builder builder = CommandRoot.builder(builders, tokens[0]);
 

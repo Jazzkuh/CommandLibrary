@@ -31,6 +31,17 @@ import java.util.concurrent.CompletionException;
  * object that declares it.
  */
 public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Object handler) {
+    public AnnotationCommandExecutor(AnnotationSubCommand subCommand, AnnotationCommandImpl annotationCommand) {
+        this(subCommand, (Object) annotationCommand);
+    }
+
+    /**
+     * @return the handler when it is an {@link AnnotationCommandImpl}, as before handlers could be any object
+     */
+    public AnnotationCommandImpl annotationCommand() {
+        return this.handler instanceof AnnotationCommandImpl command ? command : null;
+    }
+
     public Object[] resolve(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
         Method method = this.subCommand.getMethod();
         Parameter[] parameters = method.getParameters();
@@ -102,7 +113,7 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
      *
      * @return what the method returned, for {@link CommandResponses#deliver}
      */
-    public Object invoke(Object[] resolvedParameters) throws CommandException {
+    public Object invokeForResult(Object[] resolvedParameters) throws CommandException {
         Method method = this.subCommand.getMethod();
 
         CommandCooldowns.check(method, resolvedParameters[0]);
@@ -132,8 +143,19 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         }
     }
 
-    public Object execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
-        return this.invoke(this.resolve(sender, args));
+    /**
+     * Runs the method and drops what it returns; {@link #invokeForResult} gives it.
+     */
+    public void invoke(Object[] resolvedParameters) throws CommandException {
+        this.invokeForResult(resolvedParameters);
+    }
+
+    public Object executeForResult(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        return this.invokeForResult(this.resolve(sender, args));
+    }
+
+    public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        this.executeForResult(sender, args);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

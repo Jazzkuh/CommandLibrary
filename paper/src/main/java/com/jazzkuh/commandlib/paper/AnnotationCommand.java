@@ -114,7 +114,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
             throw new IllegalArgumentException("AnnotationCommand needs to have a @Command annotation!");
         }
 
-        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value()[0];
+        this.commandName = this.getClass().getAnnotation(com.jazzkuh.commandlib.common.annotations.Command.class).value();
         this.init(CommandRoot.of(this, this.commandName));
     }
 
