@@ -3,7 +3,6 @@ package com.jazzkuh.commandlib.common;
 import com.jazzkuh.commandlib.common.annotations.Async;
 import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Range;
-import com.jazzkuh.commandlib.common.annotations.Suggest;
 import com.jazzkuh.commandlib.common.annotations.SuggestWith;
 import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
@@ -155,8 +154,8 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
     }
 
     /**
-     * @return every value to suggest for the parameter, from its {@link Suggest} values, its {@link SuggestWith}
-     * or {@link Completion} resolver, the resolver of its type, or its enum constants, in that order
+     * @return every value to suggest for the parameter, from its {@link SuggestWith} resolver, its {@link Completion}
+     * values or completion, the resolver of its type, or its enum constants, in that order
      */
     public static List<String> completions(Parameter parameter, Object sender, String arg) {
         return AnnotationCommandExecutor.completions(parameter, sender, arg, new SuggestionContext(sender, Map.of()));
@@ -168,12 +167,6 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static List<String> completions(Parameter parameter, Object sender, String arg, SuggestionContext context) {
-        Suggest suggest = parameter.getAnnotation(Suggest.class);
-
-        if (suggest != null) {
-            return List.of(suggest.value());
-        }
-
         SuggestWith suggestWith = parameter.getAnnotation(SuggestWith.class);
         Completion completion = parameter.getAnnotation(Completion.class);
         Class<?> type = CommandParameters.type(parameter);
@@ -181,7 +174,7 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         CompletionResolver<Object> resolver = null;
 
         if (suggestWith != null) resolver = Resolvers.completionOf(suggestWith.value());
-        if (resolver == null && completion != null) resolver = Resolvers.completion(completion.value());
+        if (resolver == null && completion != null) resolver = Resolvers.completion(completion);
         if (resolver == null) resolver = Resolvers.completion(element);
 
         if (resolver != null) {

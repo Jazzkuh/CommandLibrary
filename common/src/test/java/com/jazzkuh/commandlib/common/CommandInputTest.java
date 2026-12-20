@@ -3,7 +3,7 @@ package com.jazzkuh.commandlib.common;
 import com.jazzkuh.commandlib.common.annotations.Flag;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Range;
-import com.jazzkuh.commandlib.common.annotations.Suggest;
+import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Switch;
 import com.jazzkuh.commandlib.common.exception.ArgumentException;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
@@ -24,7 +24,7 @@ public class CommandInputTest {
     public static class Commands {
 
         public void kick(String sender, String target, Optional<Integer> minutes, @Switch(shorthand = 's') boolean silent,
-                         @Switch(shorthand = 'f') boolean force, @Flag(shorthand = 'r') @Suggest({"spam", "grief"}) Optional<String> reason) {
+                         @Switch(shorthand = 'f') boolean force, @Flag(shorthand = 'r') @Completion({"spam", "grief"}) Optional<String> reason) {
         }
 
         public void say(String sender, @Greedy String message, @Switch(shorthand = 'b') boolean broadcast) {

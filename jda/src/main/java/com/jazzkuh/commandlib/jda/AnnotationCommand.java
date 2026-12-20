@@ -120,7 +120,7 @@ public class AnnotationCommand extends ListenerAdapter implements AnnotationComm
 
                 if (parameter.parameter().isAnnotationPresent(Completion.class)) {
                     Completion completion = parameter.parameter().getAnnotation(Completion.class);
-                    CompletionResolver<?> resolver = Resolvers.completion(completion.value());
+                    CompletionResolver<?> resolver = Resolvers.completion(completion);
                     List<OptionData> data = new ArrayList<>();
                     if (resolver != null) {
                         OptionData optionData = new OptionData(type, parameter.getName(), parameter.getDescription().isEmpty() ? "No description." : parameter.getDescription(), !parameter.isOptional());
@@ -152,7 +152,7 @@ public class AnnotationCommand extends ListenerAdapter implements AnnotationComm
 
                 if (parameter.parameter().isAnnotationPresent(Completion.class)) {
                     Completion completion = parameter.parameter().getAnnotation(Completion.class);
-                    CompletionResolver<?> resolver = Resolvers.completion(completion.value());
+                    CompletionResolver<?> resolver = Resolvers.completion(completion);
                     List<OptionData> data = new ArrayList<>();
                     if (resolver != null) {
                         OptionData optionData = new OptionData(type, parameter.getName(), parameter.getDescription().isEmpty() ? "No description." : parameter.getDescription(), !parameter.isOptional());

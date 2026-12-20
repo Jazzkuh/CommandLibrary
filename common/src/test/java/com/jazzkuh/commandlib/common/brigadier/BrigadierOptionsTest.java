@@ -6,7 +6,7 @@ import com.jazzkuh.commandlib.common.annotations.Flag;
 import com.jazzkuh.commandlib.common.annotations.Greedy;
 import com.jazzkuh.commandlib.common.annotations.Permission;
 import com.jazzkuh.commandlib.common.annotations.Range;
-import com.jazzkuh.commandlib.common.annotations.Suggest;
+import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Switch;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.mojang.brigadier.CommandDispatcher;
@@ -54,7 +54,7 @@ public class BrigadierOptionsTest {
     public static class Warps {
 
         @Command("warp")
-        public void warp(String sender, @Suggest({"spawn", "mine"}) String name) {
+        public void warp(String sender, @Completion({"spawn", "mine"}) String name) {
             last = List.of("warp", name);
         }
 

@@ -1,12 +1,14 @@
 package com.jazzkuh.commandlib.common.resolvers;
 
 import com.jazzkuh.commandlib.common.resolvers.context.*;
+import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import lombok.experimental.UtilityClass;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,6 +70,26 @@ public class Resolvers {
     public static <T> CompletionResolver<T> completion(String name) {
         name = name.startsWith("@") ? name.substring(1) : name;
         return (CompletionResolver<T>) completionStrings.get(name);
+    }
+
+    /**
+     * @return the completion a {@link Completion} names when it is a single registered name, otherwise one that
+     * suggests its values
+     */
+    public static <T> CompletionResolver<T> completion(Completion completion) {
+        String[] values = completion.value();
+
+        if (values.length == 1) {
+            CompletionResolver<T> registered = completion(values[0]);
+
+            if (registered != null) {
+                return registered;
+            }
+        }
+
+        List<String> inline = List.of(values);
+
+        return (sender, arg) -> inline;
     }
 
     /**
