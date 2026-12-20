@@ -44,6 +44,11 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         }
 
         @Override
+        public boolean isDebug() {
+            return FabricCommandLoader.isDebug();
+        }
+
+        @Override
         public void sendUsage(CommandSourceStack source, List<String> lines) {
             AnnotationCommand.sendUsage(source, lines);
         }

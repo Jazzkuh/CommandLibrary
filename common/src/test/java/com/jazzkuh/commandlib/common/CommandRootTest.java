@@ -2,6 +2,7 @@ package com.jazzkuh.commandlib.common;
 
 import com.jazzkuh.commandlib.common.annotations.Alias;
 import com.jazzkuh.commandlib.common.annotations.Command;
+import com.jazzkuh.commandlib.common.annotations.Completion;
 import com.jazzkuh.commandlib.common.annotations.Main;
 import com.jazzkuh.commandlib.common.annotations.Subcommand;
 import com.jazzkuh.commandlib.common.annotations.SuggestWith;
@@ -133,5 +134,36 @@ public class CommandRootTest {
 
         assertEquals(List.of("Notch"), AnnotationCommandExecutor.completions(method.getParameters()[1], "bob", ""));
         assertEquals(List.of("/spawn"), AnnotationCommandExecutor.completions(method.getParameters()[2], "bob", ""));
+    }
+
+    public static class Teleport {
+
+        @Command("teleport")
+        public void target(String sender, String target) {
+        }
+
+        @Command("teleport here")
+        public void here(String sender, String target) {
+        }
+
+        @Command("mode")
+        public void mode(String sender, @Completion({"day", "night"}) String mode) {
+        }
+
+        @Command("mode night")
+        public void night(String sender) {
+        }
+    }
+
+    @Test
+    public void onlyRealClashesWarnOutsideDebug() {
+        List<CommandRoot> roots = CommandRoot.of(new Teleport());
+        CommandRoot teleport = CommandRootTest.root(roots, "teleport");
+        CommandRoot mode = CommandRootTest.root(roots, "mode");
+
+        assertNull(AnnotationCommandParser.ambiguityWarning("teleport", teleport.mainCommands(), teleport.subCommands(), false));
+        assertNotNull(AnnotationCommandParser.ambiguityWarning("teleport", teleport.mainCommands(), teleport.subCommands(), true));
+        assertEquals("Ambiguous command /mode: the subcommands night take precedence over the @Main argument <mode>, so a value spelled exactly like one of them can never reach @Main.",
+                AnnotationCommandParser.ambiguityWarning("mode", mode.mainCommands(), mode.subCommands(), false));
     }
 }

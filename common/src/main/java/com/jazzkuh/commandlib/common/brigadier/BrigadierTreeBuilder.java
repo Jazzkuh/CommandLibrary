@@ -75,7 +75,7 @@ public final class BrigadierTreeBuilder<S> {
                 .toList();
         AnnotationSubCommand bareMain = sortedMains.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
 
-        String ambiguity = AnnotationCommandParser.ambiguityWarning(command.name(), mains, subs);
+        String ambiguity = AnnotationCommandParser.ambiguityWarning(command.name(), mains, subs, this.platform.isDebug());
         if (ambiguity != null) LOGGER.warning(ambiguity);
 
         LiteralCommandNode<S> root = LiteralArgumentBuilder.<S>literal(command.name())

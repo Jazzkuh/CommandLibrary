@@ -80,7 +80,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     private void init(CommandRoot root) {
         this.mainCommands.addAll(root.mainCommands());
         this.subCommands.addAll(root.subCommands());
-        String ambiguity = AnnotationCommandParser.ambiguityWarning(this.commandName, this.mainCommands, this.subCommands);
+        String ambiguity = AnnotationCommandParser.ambiguityWarning(this.commandName, this.mainCommands, this.subCommands, MinestomCommandLoader.isDebug());
         if (ambiguity != null) LOGGER.warn(ambiguity);
 
         List<String> allAliases = root.rootAliases();

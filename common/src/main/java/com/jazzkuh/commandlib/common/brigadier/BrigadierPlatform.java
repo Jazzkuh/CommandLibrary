@@ -24,6 +24,14 @@ public interface BrigadierPlatform<S> {
     default void sendResponse(S source, Component component) {
     }
 
+    /**
+     * @return whether to also log what is only worth knowing while debugging, such as a subcommand that could
+     * shadow a player's name
+     */
+    default boolean isDebug() {
+        return false;
+    }
+
     default int execute(CommandContext<S> context, Command<S> command) throws CommandSyntaxException {
         return command.run(context);
     }

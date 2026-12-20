@@ -3,6 +3,7 @@ package com.jazzkuh.commandlib.common;
 import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.annotations.*;
+import com.jazzkuh.commandlib.common.resolvers.Resolvers;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -80,16 +81,59 @@ public class AnnotationCommandParser {
     }
 
     public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands) {
-        List<String> arguments = mainCommands.stream()
-                .map(AnnotationCommandParser::firstArgument)
-                .filter(parameter -> parameter != null && !LITERAL_SAFE.contains(CommandParameters.type(parameter)))
-                .map(parameter -> "<" + parameter.getName() + ">")
-                .distinct().toList();
+        return ambiguityWarning(commandName, mainCommands, subCommands, true);
+    }
+
+    /**
+     * Warns when a subcommand's name can be typed as the first argument of a main command, which then never
+     * reaches it. A clash with a fixed value the argument accepts, such as an enum constant or a
+     * {@link Completion} value, is always reported. A merely possible one, such as a player who could be called
+     * {@code here}, only with {@code possible}, which platforms pass in debug mode.
+     *
+     * @return the warning, or {@code null} when there is nothing to report
+     */
+    public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands, boolean possible) {
         List<String> literals = subCommands.stream().flatMap(sub -> sub.labels().stream()).map(label -> tokens(label)[0]).distinct().toList();
+        List<String> arguments = new ArrayList<>();
+        List<String> clashes = new ArrayList<>();
+
+        for (AnnotationSubCommand main : mainCommands) {
+            Parameter parameter = firstArgument(main);
+
+            if (parameter == null || LITERAL_SAFE.contains(CommandParameters.type(parameter))) continue;
+
+            List<String> fixed = fixedValues(parameter);
+            List<String> clashing = literals.stream().filter(literal -> fixed.stream().anyMatch(literal::equalsIgnoreCase)).toList();
+
+            if (!clashing.isEmpty() || (fixed.isEmpty() && possible)) {
+                arguments.add("<" + parameter.getName() + ">");
+                clashes.addAll(clashing.isEmpty() ? literals : clashing);
+            }
+        }
+
         if (arguments.isEmpty() || literals.isEmpty()) return null;
 
-        return "Ambiguous command /" + commandName + ": the subcommands " + String.join(", ", literals) + " take precedence over the @Main argument "
-                + String.join(", ", arguments) + ", so a value spelled exactly like one of them can never reach @Main.";
+        return "Ambiguous command /" + commandName + ": the subcommands " + String.join(", ", clashes.stream().distinct().toList())
+                + " take precedence over the @Main argument " + String.join(", ", arguments.stream().distinct().toList())
+                + ", so a value spelled exactly like one of them can never reach @Main.";
+    }
+
+    /**
+     * @return the values an argument can only take, from its enum constants or inline {@link Completion} values,
+     * or none when it is open-ended
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static List<String> fixedValues(Parameter parameter) {
+        Class<?> type = CommandParameters.type(parameter);
+
+        if (type.isEnum()) {
+            return Arrays.stream(((Class<? extends Enum>) type).getEnumConstants()).map(Enum::name).toList();
+        }
+
+        Completion completion = parameter.getAnnotation(Completion.class);
+        boolean inline = completion != null && (completion.value().length != 1 || Resolvers.completion(completion.value()[0]) == null);
+
+        return inline ? List.of(completion.value()) : List.of();
     }
 
     /**
