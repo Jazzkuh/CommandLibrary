@@ -167,4 +167,30 @@ public class AnnotationCommandTest {
         assertEquals(List.of("team"), list(this.party.onTabComplete(sender, new String[]{"join", "red", "t"})));
         assertEquals(List.of("blue team", "red team"), list(this.party.onTabComplete(sender, new String[]{"join", ""})));
     }
+
+    static final class MenuCommand extends AnnotationCommand {
+        final List<String> menus = new ArrayList<>();
+
+        MenuCommand(CommandRoot root) {
+            super(root);
+        }
+
+        @Override
+        protected void formatUsage(CommandSender sender) {
+            this.menus.add(sender.getName());
+        }
+    }
+
+    @Test
+    public void usageGoesThroughAnOverriddenFormatUsage() {
+        MenuCommand party = new MenuCommand(CommandRoot.of(new PartyCommand()).getFirst());
+        Sender sender = new Sender("bob");
+
+        party.execute(sender, new String[]{"size"});
+        party.execute(sender, new String[]{"size", "big"});
+
+        assertEquals(List.of("bob", "bob"), party.menus);
+        assertTrue(sender.out().isEmpty());
+        assertNull(last);
+    }
 }

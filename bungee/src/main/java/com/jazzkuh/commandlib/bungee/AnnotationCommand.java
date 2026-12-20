@@ -39,7 +39,7 @@ import java.util.stream.Stream;
 public class AnnotationCommand extends Command implements TabExecutor, AnnotationCommandImpl {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.builder()
             .hexColors().useUnusualXRepeatedCharacterHexFormat().build();
-    private static final BrigadierPlatform<CommandSender> PLATFORM = new BrigadierPlatform<>() {
+    private final BrigadierPlatform<CommandSender> platform = new BrigadierPlatform<>() {
         @Override
         public Object unwrap(CommandSender source) {
             return source;
@@ -57,7 +57,7 @@ public class AnnotationCommand extends Command implements TabExecutor, Annotatio
 
         @Override
         public void sendUsage(CommandSender source, List<String> lines) {
-            AnnotationCommand.sendUsage(source, lines);
+            AnnotationCommand.this.formatUsage(source);
         }
 
         @Override
@@ -89,7 +89,7 @@ public class AnnotationCommand extends Command implements TabExecutor, Annotatio
         this.root = root;
         this.mainCommands.addAll(root.mainCommands());
         this.subCommands.addAll(root.subCommands());
-        this.node = new BrigadierTreeBuilder<>(PLATFORM).build(root);
+        this.node = new BrigadierTreeBuilder<>(this.platform).build(root);
         this.dispatcher.getRoot().addChild(this.node);
     }
 
@@ -115,7 +115,7 @@ public class AnnotationCommand extends Command implements TabExecutor, Annotatio
     public void execute(CommandSender sender, String[] args) {
         if (!this.node.canUse(sender)) {
             PermissionException exception = new PermissionException(CommandMessages.get(CommandMessage.NO_PERMISSION));
-            PLATFORM.sendError(sender, exception, exception.getMessage());
+            this.platform.sendError(sender, exception, exception.getMessage());
             return;
         }
 

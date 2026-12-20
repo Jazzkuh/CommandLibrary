@@ -33,7 +33,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public class AnnotationCommand implements AnnotationCommandImpl {
-    private static BrigadierPlatform<CommandSourceStack> platform(JavaPlugin plugin) {
+    private BrigadierPlatform<CommandSourceStack> platform(JavaPlugin plugin) {
         return new BrigadierPlatform<>() {
             @Override
             public Object unwrap(CommandSourceStack source) {
@@ -57,7 +57,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
 
             @Override
             public void sendUsage(CommandSourceStack source, List<String> lines) {
-                AnnotationCommand.sendUsage(source.getSender(), lines);
+                AnnotationCommand.this.formatUsage(source.getSender());
             }
 
             @Override
@@ -156,7 +156,7 @@ public class AnnotationCommand implements AnnotationCommandImpl {
         if (hides) HiddenAliasListener.listen(plugin);
 
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(platform(plugin)).build(this.root), description, allAliases);
+            Set<String> registered = event.registrar().register(new BrigadierTreeBuilder<>(this.platform(plugin)).build(this.root), description, allAliases);
             if (hides) {
                 Set<String> hiddenLabels = registered.stream().filter(label -> hiddenAliases.contains(label.substring(label.indexOf(':') + 1))).collect(Collectors.toSet());
                 Set<String> rootLabels = registered.stream().filter(label -> !hiddenLabels.contains(label)).collect(Collectors.toSet());
