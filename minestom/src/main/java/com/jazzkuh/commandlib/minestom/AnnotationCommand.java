@@ -48,6 +48,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     protected final List<AnnotationSubCommand> mainCommands = new ArrayList<>();
     protected final List<AnnotationSubCommand> subCommands = new ArrayList<>();
     protected Object handler = this;
+    protected CommandRoot root;
     private Command hidden;
 
     public AnnotationCommand(String commandName) {
@@ -78,6 +79,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
     }
 
     private void init(CommandRoot root) {
+        this.root = root;
         this.mainCommands.addAll(root.mainCommands());
         this.subCommands.addAll(root.subCommands());
         String ambiguity = AnnotationCommandParser.ambiguityWarning(this.commandName, this.mainCommands, this.subCommands, MinestomCommandLoader.isDebug());
@@ -91,8 +93,8 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         setCommandField("names", names.toArray(new String[0]));
 
         for (AnnotationSubCommand sub : this.subCommands) {
-            for (String label : sub.visibleLabels()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), false);
-            for (String label : sub.getHiddenAliases()) this.addSyntaxes(sub, literals(List.of(AnnotationCommandParser.tokens(label))), true);
+            for (String label : sub.visibleLabels()) this.addSyntaxes(sub, AnnotationCommandParser.tokens(label), false);
+            for (String label : sub.getHiddenAliases()) this.addSyntaxes(sub, AnnotationCommandParser.tokens(label), true);
         }
         for (List<String> prefix : AnnotationCommandParser.hiddenPrefixes(this.subCommands)) {
             Argument<?>[] literals = literals(prefix).toArray(new Argument<?>[0]);
@@ -102,7 +104,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         }
         this.mainCommands.stream()
                 .sorted(Comparator.comparing(main -> !firstArgumentNative(main)))
-                .forEach(main -> this.addSyntaxes(main, List.of(), false));
+                .forEach(main -> this.addSyntaxes(main, new String[0], false));
 
         AnnotationSubCommand bareMain = this.mainCommands.stream().filter(main -> lastRequired(main) == 0).findFirst().orElse(null);
         setDefaultExecutor((sender, context) -> {
@@ -116,13 +118,26 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         if (allMainCommandsHavePermissions) setCondition((sender, input) -> this.anyPermitted(sender));
     }
 
-    private void addSyntaxes(AnnotationSubCommand sub, List<Argument<?>> prefix, boolean hidden) {
+    private void addSyntaxes(AnnotationSubCommand sub, String[] path, boolean hidden) {
         Method method = sub.getMethod();
         Parameter[] parameters = method.getParameters();
-        List<Integer> positional = CommandParameters.positional(method);
-        int typed = typedCount(method);
+        List<Integer> positional = sub.positional();
+        int typed = typedCount(sub);
         int lastRequired = lastRequired(sub);
         Argument<?>[] arguments = new Argument<?>[parameters.length];
+        List<Argument<?>> prefix = new ArrayList<>();
+
+        for (int i = 0; i < path.length; i++) {
+            if (!AnnotationCommandParser.isPathArgument(path[i])) {
+                prefix.add(ArgumentType.Literal(path[i]));
+                continue;
+            }
+
+            int index = sub.pathParameter(AnnotationCommandParser.pathArgumentName(path[i]));
+            arguments[index] = this.pathArgument(parameters[index], Arrays.copyOf(path, i + 1), previous(parameters, arguments));
+            prefix.add(arguments[index]);
+        }
+
         List<Argument<?>> syntax = new ArrayList<>(prefix);
         CommandCondition condition = (sender, input) -> (!hidden || input != null) && this.permitted(sender, sub);
 
@@ -171,8 +186,9 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
      * @return how many positional parameters get an argument of their own. With switches or flags only the
      * leading required ones do, and the rest of the input is one string array read by {@link CommandInput}.
      */
-    private static int typedCount(Method method) {
-        List<Integer> positional = CommandParameters.positional(method);
+    private static int typedCount(AnnotationSubCommand sub) {
+        Method method = sub.getMethod();
+        List<Integer> positional = sub.positional();
         if (!CommandParameters.hasOptions(method)) return positional.size();
 
         Parameter[] parameters = method.getParameters();
@@ -235,6 +251,37 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
         return typed;
     }
 
+    /**
+     * Makes the argument for a word in the middle of a path. Minestom shares it between every subcommand whose
+     * path runs through it, so it suggests what each of their parameters there would.
+     */
+    private Argument<?> pathArgument(Parameter parameter, String[] prefix, Map<String, Argument<?>> previous) {
+        Argument<?> argument = this.argument(parameter, previous);
+        if (NATIVE.containsKey(CommandParameters.type(parameter))) return argument;
+
+        int last = prefix.length - 1;
+        List<Parameter> sharing = new ArrayList<>();
+        for (AnnotationSubCommand sub : this.subCommands) {
+            for (String label : sub.labels()) {
+                String[] tokens = AnnotationCommandParser.tokens(label);
+                if (AnnotationCommandParser.startsWith(tokens, prefix) && AnnotationCommandParser.isPathArgument(tokens[last])) {
+                    sharing.add(sub.getMethod().getParameters()[sub.pathParameter(AnnotationCommandParser.pathArgumentName(tokens[last]))]);
+                }
+            }
+        }
+
+        return argument.setSuggestionCallback((sender, context, suggestion) -> {
+            String input = suggestion.getInput().replace("\u0000", "");
+            String partial = input.substring(input.lastIndexOf(' ') + 1);
+            SuggestionContext typed = new SuggestionContext(sender, typed(context, previous));
+            Set<String> options = new LinkedHashSet<>();
+            for (Parameter shared : sharing) options.addAll(AnnotationCommandExecutor.completions(shared, sender, partial, typed));
+            for (String option : options) {
+                if (option.regionMatches(true, 0, partial, 0, partial.length())) suggestion.addEntry(new SuggestionEntry(option));
+            }
+        });
+    }
+
     private Argument<?> argument(Parameter parameter, Map<String, Argument<?>> previous) {
         Function<String, Argument<?>> nativeType = NATIVE.get(CommandParameters.type(parameter));
         if (nativeType != null) return ranged(nativeType.apply(parameter.getName()), parameter.getAnnotation(Range.class));
@@ -264,7 +311,12 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             Object[] resolved = new Object[parameters.length];
             resolved[0] = AnnotationCommandExecutor.sender(parameters[0], sender);
 
-            List<Integer> positional = CommandParameters.positional(method);
+            for (String argument : sub.pathArguments()) {
+                int index = sub.pathParameter(argument);
+                resolved[index] = fromContext(context, parameters[index], arguments[index]);
+            }
+
+            List<Integer> positional = sub.positional();
             for (int k = 0; k < present; k++) {
                 int index = positional.get(k);
                 resolved[index] = fromContext(context, parameters[index], arguments[index]);
@@ -274,7 +326,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
             List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(String.join(" ", context.get(tail)));
             CommandInput.resolve(method, remaining, words, resolved);
 
-            Object result = new AnnotationCommandExecutor<>(sub, this.handler).invokeForResult(resolved);
+            Object result = new AnnotationCommandExecutor<>(sub, this.handlerOf(sub)).invokeForResult(resolved);
             CommandResponses.deliver(result, sender::sendMessage, (exception, message) -> sendError(sender, exception, message));
         } catch (CommandException commandException) {
             String message = CommandErrors.message(commandException);
@@ -323,7 +375,7 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
      */
     private static int lastRequired(AnnotationSubCommand sub) {
         Parameter[] parameters = sub.getMethod().getParameters();
-        List<Integer> positional = CommandParameters.positional(sub.getMethod());
+        List<Integer> positional = sub.positional();
         for (int k = positional.size() - 1; k >= 0; k--) {
             if (!CommandParameters.optional(parameters[positional.get(k)])) return k + 1;
         }
@@ -385,6 +437,14 @@ public class AnnotationCommand extends Command implements AnnotationCommandImpl 
      */
     public Object getHandler() {
         return this.handler;
+    }
+
+    /**
+     * @return the object whose method runs {@code command}, which for a root built from several classes is the
+     * one that declares it
+     */
+    protected Object handlerOf(AnnotationSubCommand command) {
+        return this.root == null ? this.handler : this.root.handlerOf(command);
     }
 
     private Command hiddenCommand(List<String> names) {

@@ -93,7 +93,7 @@ public class AnnotationCommandParser {
      * @return the warning, or {@code null} when there is nothing to report
      */
     public static String ambiguityWarning(String commandName, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands, boolean possible) {
-        List<String> literals = subCommands.stream().flatMap(sub -> sub.labels().stream()).map(label -> tokens(label)[0]).distinct().toList();
+        List<String> literals = subCommands.stream().flatMap(sub -> sub.labels().stream()).map(label -> tokens(label)[0]).filter(token -> !isPathArgument(token)).distinct().toList();
         List<String> arguments = new ArrayList<>();
         List<String> clashes = new ArrayList<>();
 
@@ -139,9 +139,32 @@ public class AnnotationCommandParser {
      * @return the first parameter typed in order after the command, or {@code null} when it takes none
      */
     public static Parameter firstArgument(AnnotationSubCommand command) {
-        List<Integer> positional = CommandParameters.positional(command.getMethod());
+        List<Integer> positional = command.positional();
 
         return positional.isEmpty() ? null : command.getMethod().getParameters()[positional.get(0)];
+    }
+
+    /**
+     * @return whether a word of a command's path is an argument, such as {@code <name>} in
+     * {@code group <name> on}, instead of a word typed as it is
+     */
+    public static boolean isPathArgument(String token) {
+        return token.length() > 2 && token.startsWith("<") && token.endsWith(">");
+    }
+
+    /**
+     * @return the parameter name a path argument such as {@code <name>} stands for
+     */
+    public static String pathArgumentName(String token) {
+        return token.substring(1, token.length() - 1);
+    }
+
+    /**
+     * @return whether a typed word fits a word of a path: any word fits an argument, and a literal word fits
+     * itself in any case
+     */
+    public static boolean pathMatches(String token, String typed) {
+        return isPathArgument(token) || token.equalsIgnoreCase(typed);
     }
 
     public static String[] tokens(String label) {
@@ -173,6 +196,7 @@ public class AnnotationCommandParser {
         String usage;
 
         CommandParameters.validate(method);
+        List<Integer> pathBound = validatePath(name, method);
 
         if (method.isAnnotationPresent(Alias.class)) aliases = split(method.getAnnotation(Alias.class).value());
         if (method.isAnnotationPresent(HiddenAlias.class)) hiddenAliases = split(method.getAnnotation(HiddenAlias.class).value());
@@ -187,7 +211,9 @@ public class AnnotationCommandParser {
             Parameter[] parameters = method.getParameters();
 
             for (int i = 1; i < parameters.length; i++) {
-                parts.add(CommandParameters.usage(parameters[i]));
+                if (!pathBound.contains(i)) {
+                    parts.add(CommandParameters.usage(parameters[i]));
+                }
             }
 
             usage = String.join(" ", parts);
@@ -195,6 +221,52 @@ public class AnnotationCommandParser {
 
         usage = !usage.isEmpty() ? " " + usage : "";
         return new AnnotationSubCommand(name, usage, aliases, hiddenAliases, description, permission, method, main);
+    }
+
+    /**
+     * Checks that every argument in a path names a parameter that is typed in order, so a mistake shows up when
+     * the command is registered.
+     *
+     * @return the indexes of the parameters the path fills
+     */
+    private static List<Integer> validatePath(String name, Method method) {
+        List<Integer> bound = new ArrayList<>();
+
+        if (name == null) {
+            return bound;
+        }
+
+        String[] tokens = tokens(name);
+        Parameter[] parameters = method.getParameters();
+
+        for (String token : tokens) {
+            if (!isPathArgument(token)) {
+                continue;
+            }
+
+            String argument = pathArgumentName(token);
+            int index = -1;
+
+            for (int i = 1; i < parameters.length; i++) {
+                if (parameters[i].getName().equals(argument)) {
+                    index = i;
+                }
+            }
+
+            String where = method.getDeclaringClass().getSimpleName() + "#" + method.getName();
+
+            if (index < 0) {
+                throw new IllegalArgumentException(where + " has <" + argument + "> in its path but no parameter called " + argument);
+            }
+
+            if (CommandParameters.isOption(parameters[index]) || CommandParameters.isGreedy(parameters[index]) || CommandParameters.optional(parameters[index])) {
+                throw new IllegalArgumentException(where + " can't take " + argument + " from its path, since it's a switch, flag, greedy or optional parameter");
+            }
+
+            bound.add(index);
+        }
+
+        return bound;
     }
 
     private static List<String> split(String value) {

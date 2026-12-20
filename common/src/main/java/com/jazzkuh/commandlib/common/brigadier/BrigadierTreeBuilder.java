@@ -82,34 +82,53 @@ public final class BrigadierTreeBuilder<S> {
                 .requires(source -> AnnotationCommandParser.anyPermitted(mains, subs, this.has(source)))
                 .executes(bareMain != null ? this.bare(this.run(command, bareMain, new String[0], 0, null), bareMain, usage) : usage)
                 .build();
-        sortedMains.forEach(main -> this.arguments(root, command, main, usage));
+        sortedMains.forEach(main -> this.arguments(root, command, main, usage, new String[main.getMethod().getParameterCount()]));
 
         for (AnnotationSubCommand sub : subs) {
             labels(sub).forEach(label -> {
                 String[] tokens = tokens(label);
+                Parameter[] parameters = sub.getMethod().getParameters();
+                String[] names = new String[parameters.length];
                 CommandNode<S> node = root;
                 for (int i = 0; i < tokens.length; i++) {
                     String[] prefix = Arrays.copyOf(tokens, i + 1);
                     boolean runnable = i == tokens.length - 1 && lastRequired(sub) == 0;
+                    Command<S> executes = runnable ? this.run(command, sub, names, 0, null) : usage;
+
+                    if (AnnotationCommandParser.isPathArgument(tokens[i])) {
+                        int index = sub.pathParameter(AnnotationCommandParser.pathArgumentName(tokens[i]));
+                        Parameter parameter = parameters[index];
+                        ArgumentType<?> type = this.argumentType(parameter);
+                        names[index] = this.uniqueName(node, parameter.getName(), type, sub);
+
+                        RequiredArgumentBuilder<S, ?> argument = RequiredArgumentBuilder.argument(names[index], type);
+                        if (!this.isNative(CommandParameters.type(parameter))) argument.suggests(this.pathSuggestions(subs, prefix));
+                        node = child(node, argument, executes, !runnable);
+                        continue;
+                    }
+
                     LiteralArgumentBuilder<S> literal = LiteralArgumentBuilder.<S>literal(tokens[i])
                             .requires(source -> subs.stream().anyMatch(other -> this.permitted(source, other)
                                     && labels(other).anyMatch(otherLabel -> startsWith(tokens(otherLabel), prefix))));
-                    node = child(node, literal, runnable ? this.run(command, sub, new String[0], 0, null) : usage, !runnable);
+                    node = child(node, literal, executes, !runnable);
                 }
-                this.arguments(node, command, sub, usage);
+                this.arguments(node, command, sub, usage, names);
             });
         }
         return root;
     }
 
-    private void arguments(CommandNode<S> parent, CommandRoot command, AnnotationSubCommand sub, Command<S> usage) {
+    /**
+     * Adds the arguments typed after a command's path. {@code names} holds the node name of every parameter
+     * already given a node, such as the arguments in the path, and gets those of the new ones.
+     */
+    private void arguments(CommandNode<S> parent, CommandRoot command, AnnotationSubCommand sub, Command<S> usage, String[] names) {
         Method method = sub.getMethod();
         Parameter[] parameters = method.getParameters();
-        List<Integer> positional = CommandParameters.positional(method);
-        int typed = typedCount(method);
+        List<Integer> positional = sub.positional();
+        int typed = typedCount(sub);
         int lastRequired = lastRequired(sub);
         boolean main = sub.isMain();
-        String[] names = new String[parameters.length];
 
         CommandNode<S> node = parent;
         for (int k = 0; k < typed; k++) {
@@ -142,8 +161,9 @@ public final class BrigadierTreeBuilder<S> {
      * @return how many positional parameters get a typed node of their own. With switches or flags only the
      * leading required ones do, and the rest of the input is one greedy argument read by {@link CommandInput}.
      */
-    private static int typedCount(Method method) {
-        List<Integer> positional = CommandParameters.positional(method);
+    private static int typedCount(AnnotationSubCommand sub) {
+        Method method = sub.getMethod();
+        List<Integer> positional = sub.positional();
         if (!CommandParameters.hasOptions(method)) return positional.size();
 
         Parameter[] parameters = method.getParameters();
@@ -170,7 +190,12 @@ public final class BrigadierTreeBuilder<S> {
                 Object[] resolved = new Object[parameters.length];
                 resolved[0] = AnnotationCommandExecutor.sender(parameters[0], sender);
 
-                List<Integer> positional = CommandParameters.positional(method);
+                for (String argument : sub.pathArguments()) {
+                    int index = sub.pathParameter(argument);
+                    resolved[index] = this.fromContext(context, parameters[index], names[index]);
+                }
+
+                List<Integer> positional = sub.positional();
                 for (int k = 0; k < present; k++) {
                     int index = positional.get(k);
                     resolved[index] = this.fromContext(context, parameters[index], names[index]);
@@ -180,7 +205,7 @@ public final class BrigadierTreeBuilder<S> {
                 List<CommandInput.Token> words = tail == null ? List.of() : CommandInput.parse(context.getArgument(tail, String.class));
                 CommandInput.resolve(method, remaining, words, resolved);
 
-                Object result = new AnnotationCommandExecutor<>(sub, command.handler()).invokeForResult(resolved);
+                Object result = new AnnotationCommandExecutor<>(sub, command.handlerOf(sub)).invokeForResult(resolved);
                 CommandResponses.deliver(result, component -> this.platform.sendResponse(source, component),
                         (exception, message) -> this.platform.sendError(source, exception, message));
                 return Command.SINGLE_SUCCESS;
@@ -224,6 +249,31 @@ public final class BrigadierTreeBuilder<S> {
             }
         }
         return typed;
+    }
+
+    /**
+     * Suggests for an argument in the middle of a path. Every subcommand whose path runs through the same node
+     * shares it, so it suggests what each of their parameters there would.
+     */
+    private SuggestionProvider<S> pathSuggestions(List<AnnotationSubCommand> subs, String[] prefix) {
+        List<SuggestionProvider<S>> providers = new ArrayList<>();
+        int last = prefix.length - 1;
+
+        for (AnnotationSubCommand sub : subs) {
+            labels(sub).map(BrigadierTreeBuilder::tokens)
+                    .filter(tokens -> startsWith(tokens, prefix) && AnnotationCommandParser.isPathArgument(tokens[last]))
+                    .map(tokens -> sub.getMethod().getParameters()[sub.pathParameter(AnnotationCommandParser.pathArgumentName(tokens[last]))])
+                    .forEach(parameter -> providers.add(this.suggestions(parameter)));
+        }
+
+        return (context, builder) -> {
+            for (SuggestionProvider<S> provider : providers) {
+                SuggestionsBuilder collected = builder.restart();
+                provider.getSuggestions(context, collected).join();
+                builder.add(collected);
+            }
+            return builder.buildFuture();
+        };
     }
 
     private SuggestionProvider<S> suggestions(Parameter parameter) {
@@ -353,7 +403,7 @@ public final class BrigadierTreeBuilder<S> {
      */
     private static int lastRequired(AnnotationSubCommand sub) {
         Parameter[] parameters = sub.getMethod().getParameters();
-        List<Integer> positional = CommandParameters.positional(sub.getMethod());
+        List<Integer> positional = sub.positional();
         for (int k = positional.size() - 1; k >= 0; k--) {
             if (!CommandParameters.optional(parameters[positional.get(k)])) return k + 1;
         }

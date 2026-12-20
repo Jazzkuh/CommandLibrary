@@ -8,6 +8,7 @@ import com.jazzkuh.commandlib.common.chat.CommandMessage;
 import com.jazzkuh.commandlib.common.chat.CommandMessages;
 import com.jazzkuh.commandlib.common.exception.CommandException;
 import com.jazzkuh.commandlib.common.exception.ContextResolverException;
+import com.jazzkuh.commandlib.common.exception.ArgumentException;
 import com.jazzkuh.commandlib.common.exception.CommandErrors;
 import com.jazzkuh.commandlib.common.exception.ParameterException;
 import com.jazzkuh.commandlib.common.exception.PermissionException;
@@ -43,6 +44,14 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
     }
 
     public Object[] resolve(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
+        return this.resolve(sender, args, Map.of());
+    }
+
+    /**
+     * Like {@link #resolve(AnnotationCommandSender, String[])}, with the words typed for the arguments in the
+     * middle of the path, by name, such as {@code name} for {@code group <name> on}.
+     */
+    public Object[] resolve(AnnotationCommandSender<T> sender, String[] args, Map<String, String> path) throws CommandException {
         Method method = this.subCommand.getMethod();
         Parameter[] parameters = method.getParameters();
 
@@ -53,7 +62,21 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         Object[] resolvedParameters = new Object[parameters.length];
         resolvedParameters[0] = adapted;
 
-        CommandInput.resolve(method, CommandParameters.positional(method), CommandInput.of(this.words(args)), resolvedParameters);
+        for (String argument : this.subCommand.pathArguments()) {
+            String raw = path.get(argument);
+
+            if (raw == null) {
+                throw new ArgumentException();
+            }
+
+            int index = this.subCommand.pathParameter(argument);
+            Object value = AnnotationCommandExecutor.resolveSingle(CommandParameters.type(parameters[index]), raw);
+
+            AnnotationCommandExecutor.checkRange(parameters[index], value);
+            resolvedParameters[index] = CommandParameters.present(parameters[index], value);
+        }
+
+        CommandInput.resolve(method, this.subCommand.positional(), CommandInput.of(this.words(args)), resolvedParameters);
 
         return resolvedParameters;
     }
@@ -154,8 +177,19 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
         return this.invokeForResult(this.resolve(sender, args));
     }
 
+    /**
+     * Runs the method with the words typed for the arguments in the middle of its path, by name.
+     */
+    public Object executeForResult(AnnotationCommandSender<T> sender, String[] args, Map<String, String> path) throws CommandException {
+        return this.invokeForResult(this.resolve(sender, args, path));
+    }
+
     public void execute(AnnotationCommandSender<T> sender, String[] args) throws CommandException {
         this.executeForResult(sender, args);
+    }
+
+    public void execute(AnnotationCommandSender<T> sender, String[] args, Map<String, String> path) throws CommandException {
+        this.executeForResult(sender, args, path);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -225,6 +259,6 @@ public record AnnotationCommandExecutor<T>(AnnotationSubCommand subCommand, Obje
 
         String input = String.join(" ", Arrays.copyOfRange(args, start, args.length));
 
-        return CommandInput.complete(method, CommandParameters.positional(method), input, sender.getSender()).options();
+        return CommandInput.complete(method, this.subCommand.positional(), input, sender.getSender()).options();
     }
 }

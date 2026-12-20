@@ -13,16 +13,78 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * One root command and the methods that run it, all declared on {@code handler}. A handler can be any object:
+ * One root command and the methods that run it, declared on {@code handler}. A handler can be any object:
  * its class may name one root with {@link Command} and hold its {@link Main} and {@link Subcommand} methods,
  * and its methods may each name the whole path they run under with their own {@link Command}, which lets one
- * class hold several root commands.
+ * class hold several root commands. {@link #merge} puts the roots of several handlers with the same name
+ * together, so one command can be built from several classes; {@code handlers} then says which object runs
+ * each method that isn't declared on {@code handler}.
  */
-public record CommandRoot(String name, List<String> aliases, Object handler, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands) {
+public record CommandRoot(String name, List<String> aliases, Object handler, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands, Map<AnnotationSubCommand, Object> handlers) {
     public CommandRoot {
         aliases = List.copyOf(aliases);
         mainCommands = List.copyOf(mainCommands);
         subCommands = List.copyOf(subCommands);
+        handlers = Map.copyOf(handlers);
+    }
+
+    public CommandRoot(String name, List<String> aliases, Object handler, List<AnnotationSubCommand> mainCommands, List<AnnotationSubCommand> subCommands) {
+        this(name, aliases, handler, mainCommands, subCommands, Map.of());
+    }
+
+    /**
+     * @return every root command declared on the handlers, with the roots that share a name put together, in
+     * the order they first appear
+     */
+    public static List<CommandRoot> merge(Object... handlers) {
+        Map<String, CommandRoot> merged = new LinkedHashMap<>();
+
+        for (Object handler : handlers) {
+            for (CommandRoot root : CommandRoot.of(handler)) {
+                merged.merge(root.name().toLowerCase(Locale.ROOT), root, CommandRoot::with);
+            }
+        }
+
+        return new ArrayList<>(merged.values());
+    }
+
+    /**
+     * @return this root together with another root of the same name, each method still run by its own handler
+     */
+    public CommandRoot with(CommandRoot other) {
+        List<String> aliases = new ArrayList<>(this.aliases);
+        List<AnnotationSubCommand> mains = new ArrayList<>(this.mainCommands);
+        List<AnnotationSubCommand> subs = new ArrayList<>(this.subCommands);
+        Map<AnnotationSubCommand, Object> handlers = new LinkedHashMap<>();
+
+        other.aliases.stream().filter(alias -> !aliases.contains(alias)).forEach(aliases::add);
+        mains.addAll(other.mainCommands);
+        subs.addAll(other.subCommands);
+
+        for (AnnotationSubCommand command : this.commands()) {
+            handlers.put(command, this.handlerOf(command));
+        }
+
+        for (AnnotationSubCommand command : other.commands()) {
+            handlers.put(command, other.handlerOf(command));
+        }
+
+        return new CommandRoot(this.name, aliases, this.handler, mains, subs, handlers);
+    }
+
+    /**
+     * @return the object whose method runs {@code command}
+     */
+    public Object handlerOf(AnnotationSubCommand command) {
+        return this.handlers.getOrDefault(command, this.handler);
+    }
+
+    private List<AnnotationSubCommand> commands() {
+        List<AnnotationSubCommand> commands = new ArrayList<>(this.mainCommands);
+
+        commands.addAll(this.subCommands);
+
+        return commands;
     }
 
     /**
@@ -124,6 +186,11 @@ public record CommandRoot(String name, List<String> aliases, Object handler, Lis
 
         for (String path : paths) {
             String[] tokens = AnnotationCommandParser.tokens(path);
+
+            if (AnnotationCommandParser.isPathArgument(tokens[0])) {
+                throw new IllegalArgumentException(method.getDeclaringClass().getSimpleName() + "#" + method.getName() + " can't start its path with an argument");
+            }
+
             Builder builder = CommandRoot.builder(builders, tokens[0]);
 
             if (tokens.length == 1) {
