@@ -27,7 +27,7 @@ public class SpigotCommandLoader {
 
     @Getter
     @Setter
-    private static boolean debug = true;
+    private static boolean debug = false;
 
     private static final BiPredicate<CommandSender, String> BUKKIT_PERMISSIONS = CommandSender::hasPermission;
 
@@ -75,5 +75,17 @@ public class SpigotCommandLoader {
         }
 
         return commands;
+    }
+
+    /**
+     * Logs every command registered and run, and possible clashes between subcommands and arguments. Off by
+     * default; the same as {@link #setDebug}.
+     */
+    public static void setVerbose(boolean verbose) {
+        setDebug(verbose);
+    }
+
+    public static boolean isVerbose() {
+        return isDebug();
     }
 }
