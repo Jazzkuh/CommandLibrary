@@ -3,5 +3,5 @@ dependencies {
     // Reuses the Bukkit Player/World/GameMode resolvers.
     api(project(":spigot"))
 
-    compileOnly("io.papermc.paper:paper-api:26.2.build.135-stable")
+    compileOnly("io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT")
 }
