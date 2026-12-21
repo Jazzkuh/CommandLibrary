@@ -9,4 +9,9 @@ dependencies {
     api("org.tinylog:tinylog-impl:2.8.1")
 
     testImplementation("net.minestom:minestom:2026.12.17a-26.4.1")
+    testImplementation("net.minestom:testing:2026.12.17a-26.4.1")
+}
+
+tasks.test {
+    systemProperty("minestom.inside-test", "true")
 }
